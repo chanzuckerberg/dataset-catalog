@@ -122,7 +122,9 @@ ontology terms, fields with no named slot).
 
 Every call here is a `GET`. Use the `catalog` CLI (installed with the client; table on a terminal,
 JSON when piped; exit 3 = auth, 4 = not found) or, without the client, stdlib REST with the token
-sent only as the `X-catalog-api-token` header. Plugin hooks auto-approve these reads.
+sent only as the `X-catalog-api-token` header. For search, facets and resolve the `catalog-search`
+skill's script needs no client and reads the live filter list from the API, so prefer it for any
+filter the CLI lacks. Plugin hooks auto-approve all of these reads.
 
 | Question | CLI | REST (`/api/v1/…`) |
 |---|---|---|

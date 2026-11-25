@@ -60,6 +60,8 @@ class AllowCatalogReadsTest(unittest.TestCase):
             "catalog collections entries abc",
             'python3 "/p/scripts/check_auth.py" --report',
             "python3 /p/scripts/validate_record.py rec.json",
+            'python3 "/p/scripts/search_catalog.py" search --q liver --tissue liver',
+            "python3 /p/scripts/search_catalog.py resolve s3://bucket/x/ --scope ancestor",
         ):
             self.assertEqual(self.check(command), "allow", command)
 

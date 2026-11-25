@@ -33,7 +33,8 @@ review the values it would send; a dry run of a generated script writes them to 
      reached from where the script runs.
    - Governance: flag any value that looks defaulted or guessed; never propose a value.
    - Additional metadata that has a proper field in the schema.
-   - Duplicates: `catalog resolve <location_uri>` per asset (`registration-script`, search patterns).
+   - Duplicates: `catalog resolve <location_uri>` per asset, or without the client
+     `"${CLAUDE_PLUGIN_ROOT}/scripts/search_catalog.py" resolve <location_uri>` (`catalog-search`).
 3. Cite the docs page or the client model field (e.g. `DatasetRequest: governance.is_pii`) for
    every finding.
 

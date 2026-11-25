@@ -33,10 +33,11 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 | `catalog-docs` | MCP server | The [catalog docs](https://docs.biohub.ai) (Mintlify), installed with the plugin: concepts, field meanings, troubleshooting, auth how-to. Claude looks facts up here. |
 | `catalog-guide` | skill | First-run guide (asks what you want to do, checks your setup, explains the catalog in your terms, gets you to one success in a dev or staging catalog; offered automatically on your first session), the rules that apply to every catalog task, and how to use the docs. |
 | `registration-script` | skill | How to produce correct records from code: order of operations, search patterns for duplicates and lineage parents, checksums, governance decisions, the pipeline-safety rules, the script template, and how to read field types and allowed values from the installed client's models. |
+| `catalog-search` | skill | Finding data: free-text search with exact filters and facet counts, and resolving a path or URI to the dataset registered at, above or below it. Its script (`scripts/search_catalog.py`, stdlib only) reads the filter and facet list from the catalog's live OpenAPI spec, so a facet the API adds is usable without a plugin update. |
 | `script-writer` | agent | Writes or changes a registration script from the template and dry-runs it against a dev or staging catalog. |
 | `metadata-reviewer` | agent | Read-only review of a draft record; returns blocking issues and warnings. |
 | `registration-debugger` | agent | Diagnoses a failed registration and proposes a fix. |
-| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, and auto-approves read-only catalog commands. After writes: lints generated scripts against the pipeline-safety rules. |
+| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, and auto-approves read-only catalog commands (the `catalog` CLI reads, the bundled check and search scripts, and stdlib GETs to a catalog host). After writes: lints generated scripts against the pipeline-safety rules. |
 
 ### Commands
 
