@@ -48,6 +48,7 @@ from catalog_client.exceptions import (
 from catalog_client.models import (
     AssetType,
     AuditLogEventType,
+    AuditLogOrder,
     BiologicalAnnotation,
     ChannelMetadata,
     ChannelNormalization,
@@ -96,6 +97,7 @@ from catalog_client.models import (
     FacetBucket,
     GovernanceMetadata,
     GovernanceMetadataResponse,
+    InstanceMetadata,
     InstanceView,
     IntensityStatistics,
     LineageEdgeRequest,
@@ -161,6 +163,7 @@ __all__ = [
     # Models
     "AssetType",
     "AuditLogEventType",
+    "AuditLogOrder",
     "BiologicalAnnotation",
     "ChannelMetadata",
     "ChannelNormalization",
@@ -196,6 +199,7 @@ __all__ = [
     "DatasetSortOption",
     "DatasetType",
     "DatasetWithRelationsResponse",
+    "InstanceMetadata",
     "InstanceView",
     "DatasetInstanceWithLocationsResponse",
     "DatasetInstanceUpdate",

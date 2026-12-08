@@ -14,6 +14,7 @@ from catalog_client.models.copy import (
 )
 from catalog_client.models.dataset import (
     AuditLogEventType,
+    AuditLogOrder,
     DatasetAuditLogResponse,
     DatasetListSortOption,
     DatasetModality,
@@ -200,6 +201,7 @@ def _build_search_params(
     observation_unit: ObservationUnit | None,
     is_combined: bool | None,
     uri_prefix: str | None,
+    collection_id: str | None,
     facets: list[str] | None,
     fields: list[str] | None,
     sort: DatasetSortOption | None,
@@ -229,6 +231,7 @@ def _build_search_params(
         "file_format": file_format,
         "storage_platform": storage_platform,
         "uri_prefix": uri_prefix,
+        "collection_id": collection_id,
         "cursor": cursor,
     }
     for key, value in optional.items():
@@ -257,6 +260,7 @@ def _build_resolve_params(
     uri: str,
     scope: LocationScope,
     storage_platform: StoragePlatform | None,
+    only_latest: bool,
     cursor: str | None,
     limit: int,
 ) -> dict:
@@ -264,6 +268,8 @@ def _build_resolve_params(
     params: dict = {"uri": uri, "scope": scope.value, "limit": limit}
     if storage_platform is not None:
         params["storage_platform"] = storage_platform.value
+    if only_latest:
+        params["only_latest"] = True
     if cursor is not None:
         params["cursor"] = cursor
     return params
@@ -276,8 +282,11 @@ def _build_history_params(
     end_time: datetime.datetime | None,
     skip: int,
     limit: int,
+    order: AuditLogOrder | None,
 ) -> dict:
     params: dict = {"skip": skip, "limit": limit}
+    if order is not None:
+        params["order"] = order.value
     if actor is not None:
         params["actor"] = actor
     if event_type is not None:
@@ -615,6 +624,7 @@ class DatasetClient(_SyncBase):
         observation_unit: ObservationUnit | None = ...,
         is_combined: bool | None = ...,
         uri_prefix: str | None = ...,
+        collection_id: str | None = ...,
         facets: _FacetList | None = ...,
         fields: _FacetList | None = ...,
         sort: DatasetSortOption | None = ...,
@@ -648,6 +658,7 @@ class DatasetClient(_SyncBase):
         observation_unit: ObservationUnit | None = ...,
         is_combined: bool | None = ...,
         uri_prefix: str | None = ...,
+        collection_id: str | None = ...,
         facets: _FacetList | None = ...,
         fields: _FacetList | None = ...,
         sort: DatasetSortOption | None = ...,
@@ -680,6 +691,7 @@ class DatasetClient(_SyncBase):
         observation_unit: ObservationUnit | None = None,
         is_combined: bool | None = None,
         uri_prefix: str | None = None,
+        collection_id: str | None = None,
         facets: _FacetList | None = None,
         fields: _FacetList | None = None,
         sort: DatasetSortOption | None = None,
@@ -727,6 +739,7 @@ class DatasetClient(_SyncBase):
             observation_unit,
             is_combined,
             uri_prefix,
+            collection_id,
             facets,
             fields,
             sort,
@@ -787,6 +800,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
@@ -801,6 +815,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
@@ -814,6 +829,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = LocationScope.exact,
         storage_platform: StoragePlatform | None = None,
+        only_latest: bool = False,
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
@@ -834,6 +850,10 @@ class DatasetClient(_SyncBase):
         HPC cluster mounts its own `/hpc/projects/x`, so without it the path
         resolves across all of them.
 
+        Every version registered at the URI matches by default. Pass
+        `only_latest=True` to keep only `is_latest` datasets — a path that
+        only an older version was registered at then resolves to nothing.
+
         Pages by cursor only. Keep `uri`, `scope` and `storage_platform`
         identical for the whole walk, or use `iter_resolve()`, which manages
         the cursor for you.
@@ -846,7 +866,9 @@ class DatasetClient(_SyncBase):
         'resolve' not found` — the path falls through to the by-id route.
         That is a missing endpoint, not an unregistered URI.
         """
-        params = _build_resolve_params(uri, scope, storage_platform, cursor, limit)
+        params = _build_resolve_params(
+            uri, scope, storage_platform, only_latest, cursor, limit
+        )
         params.update(
             _build_view_params(
                 shape, instance, root_uri, storage_platform, send_platform=False
@@ -862,6 +884,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
         instance: InstanceView | None = ...,
@@ -875,6 +898,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
         instance: InstanceView | None = ...,
@@ -887,6 +911,7 @@ class DatasetClient(_SyncBase):
         *,
         scope: LocationScope = LocationScope.exact,
         storage_platform: StoragePlatform | None = None,
+        only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
         instance: InstanceView | None = None,
@@ -899,6 +924,7 @@ class DatasetClient(_SyncBase):
                 uri,
                 scope=scope,
                 storage_platform=storage_platform,
+                only_latest=only_latest,
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
@@ -1021,9 +1047,10 @@ class DatasetClient(_SyncBase):
         end_time: datetime.datetime | None = None,
         skip: int = 0,
         limit: int = 10,
+        order: AuditLogOrder | None = None,
     ) -> PaginatedResponse[DatasetAuditLogResponse]:
         params = _build_history_params(
-            actor, event_type, start_time, end_time, skip, limit
+            actor, event_type, start_time, end_time, skip, limit, order
         )
         response = self._get(f"{_PREFIX}/{dataset_id}/history", params=params)
         return PaginatedResponse[DatasetAuditLogResponse].model_validate(
@@ -1408,6 +1435,7 @@ class AsyncDatasetClient(_AsyncBase):
         observation_unit: ObservationUnit | None = ...,
         is_combined: bool | None = ...,
         uri_prefix: str | None = ...,
+        collection_id: str | None = ...,
         facets: _FacetList | None = ...,
         fields: _FacetList | None = ...,
         sort: DatasetSortOption | None = ...,
@@ -1441,6 +1469,7 @@ class AsyncDatasetClient(_AsyncBase):
         observation_unit: ObservationUnit | None = ...,
         is_combined: bool | None = ...,
         uri_prefix: str | None = ...,
+        collection_id: str | None = ...,
         facets: _FacetList | None = ...,
         fields: _FacetList | None = ...,
         sort: DatasetSortOption | None = ...,
@@ -1473,6 +1502,7 @@ class AsyncDatasetClient(_AsyncBase):
         observation_unit: ObservationUnit | None = None,
         is_combined: bool | None = None,
         uri_prefix: str | None = None,
+        collection_id: str | None = None,
         facets: _FacetList | None = None,
         fields: _FacetList | None = None,
         sort: DatasetSortOption | None = None,
@@ -1520,6 +1550,7 @@ class AsyncDatasetClient(_AsyncBase):
             observation_unit,
             is_combined,
             uri_prefix,
+            collection_id,
             facets,
             fields,
             sort,
@@ -1581,6 +1612,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
@@ -1595,6 +1627,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
@@ -1608,6 +1641,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = LocationScope.exact,
         storage_platform: StoragePlatform | None = None,
+        only_latest: bool = False,
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
@@ -1628,6 +1662,10 @@ class AsyncDatasetClient(_AsyncBase):
         HPC cluster mounts its own `/hpc/projects/x`, so without it the path
         resolves across all of them.
 
+        Every version registered at the URI matches by default. Pass
+        `only_latest=True` to keep only `is_latest` datasets — a path that
+        only an older version was registered at then resolves to nothing.
+
         Pages by cursor only. Keep `uri`, `scope` and `storage_platform`
         identical for the whole walk, or use `iter_resolve()`, which manages
         the cursor for you.
@@ -1640,7 +1678,9 @@ class AsyncDatasetClient(_AsyncBase):
         'resolve' not found` — the path falls through to the by-id route.
         That is a missing endpoint, not an unregistered URI.
         """
-        params = _build_resolve_params(uri, scope, storage_platform, cursor, limit)
+        params = _build_resolve_params(
+            uri, scope, storage_platform, only_latest, cursor, limit
+        )
         params.update(
             _build_view_params(
                 shape, instance, root_uri, storage_platform, send_platform=False
@@ -1656,6 +1696,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
         instance: InstanceView | None = ...,
@@ -1669,6 +1710,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = ...,
         storage_platform: StoragePlatform | None = ...,
+        only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
         instance: InstanceView | None = ...,
@@ -1681,6 +1723,7 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         scope: LocationScope = LocationScope.exact,
         storage_platform: StoragePlatform | None = None,
+        only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
         instance: InstanceView | None = None,
@@ -1693,6 +1736,7 @@ class AsyncDatasetClient(_AsyncBase):
                 uri,
                 scope=scope,
                 storage_platform=storage_platform,
+                only_latest=only_latest,
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
@@ -1818,9 +1862,10 @@ class AsyncDatasetClient(_AsyncBase):
         end_time: datetime.datetime | None = None,
         skip: int = 0,
         limit: int = 10,
+        order: AuditLogOrder | None = None,
     ) -> PaginatedResponse[DatasetAuditLogResponse]:
         params = _build_history_params(
-            actor, event_type, start_time, end_time, skip, limit
+            actor, event_type, start_time, end_time, skip, limit, order
         )
         response = await self._get(f"{_PREFIX}/{dataset_id}/history", params=params)
         return PaginatedResponse[DatasetAuditLogResponse].model_validate(

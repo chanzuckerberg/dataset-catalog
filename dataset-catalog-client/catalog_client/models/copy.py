@@ -3,9 +3,10 @@
 import datetime
 import enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from catalog_client.models.asset import StoragePlatform, _DataAssetBase
+from catalog_client.models.instance import InstanceMetadata
 
 
 class CopyType(str, enum.Enum):
@@ -43,8 +44,12 @@ class CopyProvenance(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    hermes_job: str | None = Field(
-        default=None, description="Hermes job id that performed the transfer"
+    hermes_job_id: str | None = Field(
+        default=None,
+        # `hermes_job` is the name this field shipped under; the API only reads
+        # `hermes_job_id`, so the old spelling is accepted and sent as the new.
+        validation_alias=AliasChoices("hermes_job_id", "hermes_job"),
+        description="Hermes job id that performed the transfer",
     )
     transfer_completed_at: datetime.datetime | None = Field(
         default=None, description="When the transfer finished"
@@ -121,6 +126,10 @@ class DatasetCopyRequest(BaseModel):
     copied_from_instance_id: str | None = Field(
         default=None,
         description="Live instance of the source the bytes were read from; defaults to its serving instance",
+    )
+    instance_metadata: InstanceMetadata | None = Field(
+        default=None,
+        description="Recorded on the instance this copy creates (the mirror, or a fork's new primary). On a mirror its keys win over same-named lineage_metadata keys",
     )
 
 

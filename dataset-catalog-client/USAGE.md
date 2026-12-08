@@ -455,6 +455,7 @@ results = client.datasets.search(
     observation_unit=ObservationUnit.bulk,     # from metadata.data_summary
     is_combined=False,                         # see note below
     uri_prefix="s3://bucket/project",          # datasets with a file under this prefix
+    collection_id="collection-uuid",           # datasets in this collection
     facets=["modality", "project"],            # repeatable; returns bucket counts
     fields=["license", "cell_count"],          # extra fields on each hit
     sort=DatasetSortOption.relevance,          # optional; omit to use the server default
@@ -494,17 +495,22 @@ for hit in client.datasets.iter_search(q="rna-seq liver", limit=1000):
 ### Dataset history
 
 ```python
-from catalog_client import AuditLogEventType
+from catalog_client import AuditLogEventType, AuditLogOrder
 
 history = client.datasets.history(
     "dataset-uuid",
     event_type=AuditLogEventType.updated,  # optional filter
+    order=AuditLogOrder.desc,              # newest first; unset leaves the server's asc
     skip=0,
     limit=10,
 )
 for entry in history.results:
     print(entry.event_type, entry.actor, entry.timestamp)
 ```
+
+Pass `order=AuditLogOrder.desc` to read recent changes: in ascending order the
+newest events sit on the last page, which costs an extra request and a growing
+`skip` to reach.
 
 ### Get a single dataset
 
@@ -566,6 +572,10 @@ page = client.datasets.resolve(
 )
 ```
 
+Every version registered at the URI matches by default. Pass `only_latest=True` to
+keep only `is_latest` datasets — a path that only an older version was registered at
+then resolves to nothing.
+
 Paging is by cursor only, capped at 100 per page. `iter_resolve()` walks the whole
 result set for you:
 
@@ -617,7 +627,7 @@ result = client.datasets.copy(
             )
         ],
         lineage_metadata=CopyProvenance(
-            hermes_job="job-8f21",
+            hermes_job_id="job-8f21",
             requested_by="someone@chanzuckerberg.com",
         ),
     ),
@@ -629,7 +639,11 @@ print(result.dataset_id, result.lineage_edge_id)
 A mirror takes the same request, with the source's own identity. `lineage_metadata`
 is optional for both types (on a mirror it is recorded on the instance), and
 `copied_from_instance_id` names the instance the bytes were read from when it is not
-the source's primary:
+the source's primary. `instance_metadata` (`instance_owner`, `ttl`, plus any keys of
+your own) is recorded on the instance the copy creates; on a mirror its keys win over
+same-named `lineage_metadata` keys. The catalog records `ttl` but never expires a copy
+on its own. `DatasetRequest.instance_metadata` does the same at registration, landing
+on the primary:
 
 ```python
 result = client.datasets.copy(
@@ -774,6 +788,22 @@ inst = client.datasets.update_instance(
             storage_platform=StoragePlatform.sf_hpc,
         ),
     ]),
+)
+
+# Metadata alone works too: it replaces the copy's metadata in full
+import datetime
+
+from catalog_client import InstanceMetadata
+
+client.datasets.update_instance(
+    dataset_id,
+    instance_id,
+    DatasetInstanceUpdate(
+        instance_metadata=InstanceMetadata(
+            instance_owner="team-cryoet",
+            ttl=datetime.datetime(2027, 6, 1, tzinfo=datetime.UTC),
+        )
+    ),
 )
 
 # POST …/promote — make this copy the primary; the old primary is demoted
@@ -1362,7 +1392,8 @@ sensitivity unknown.
 | `DatasetInstanceResponse`      | One copy of a dataset — `root_uri`, `storage_platform`, `is_primary`   |
 | `DatasetInstanceWithLocationsResponse` | An instance with its `locations`; the entries of a dataset's `instances` |
 | `DatasetInstanceListResponse`  | `datasets.list_instances()` result — `dataset_id`, `results` (not paginated) |
-| `DatasetInstanceUpdate`        | `datasets.update_instance()` body — `locations` to add or update       |
+| `DatasetInstanceUpdate`        | `datasets.update_instance()` body — `locations` to add or update, and/or `instance_metadata` |
+| `InstanceMetadata`             | One copy's `metadata` — `instance_owner`, `ttl`, open keys; on `DatasetRequest`, `DatasetCopyRequest`, `DatasetInstanceUpdate` |
 | `DataAssetRequest`             | Asset entry inside `DatasetRequest.locations`                          |
 | `DataAssetResponse`            | Asset entry inside response `locations`                                |
 | `GovernanceMetadata`           | Access control and ownership info; `data_steward`, `is_pii` and `is_phi` are required |
@@ -1399,6 +1430,8 @@ sensitivity unknown.
 | `CollectionType` | `publication`, `training`, `study`, `experiment` |
 | `ObservationUnit` | `single_cell`, `single_nucleus`, `pseudobulk`, `bulk` — `metadata.data_summary.observation_unit` |
 | `LocationScope` | `exact`, `ancestor`, `descendant` — `datasets.resolve()` |
+| `AuditLogEventType` | `created`, `updated`, `tombstoned`, `lineage_added`, `lineage_removed`, `instance_added`, `instance_removed`, `primary_changed` — `DatasetAuditLogResponse.event_type` |
+| `AuditLogOrder` | `asc`, `desc` — `datasets.history()`; unset omits the param |
 | `CopyType` | `fork`, `mirror` — `datasets.copy()` |
 | `CopyErrorCode` | the refusal codes on `CopyError.code`; `COPY_TYPE_NOT_ENABLED` comes only from pre-mirror deployments |
 | `DatasetShape` | `v1` (default), `v2` — the `shape=` of dataset reads and writes |

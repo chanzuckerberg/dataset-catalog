@@ -4,7 +4,7 @@ import datetime
 import enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from catalog_client.models.asset import (
     DataAssetRequest,
@@ -24,6 +24,26 @@ class InstanceView(str, enum.Enum):
     default = "default"
     all = "all"
     filter = "filter"
+
+
+class InstanceMetadata(BaseModel):
+    """Facts about one copy of the bytes, returned as its instance's `metadata`.
+
+    Open: keys beyond these are stored as sent. The catalog only records
+    `ttl`; it never expires or removes an instance on its own.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    instance_owner: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Team or person responsible for this copy",
+    )
+    ttl: datetime.datetime | None = Field(
+        default=None,
+        description="When this copy may be removed: epoch seconds or ISO 8601, stored as UTC",
+    )
 
 
 class DatasetInstanceResponse(BaseModel):
@@ -69,9 +89,14 @@ class DatasetInstanceListResponse(BaseModel):
 
 
 class DatasetInstanceUpdate(BaseModel):
-    """Assets to add to or update on one instance; omitted assets stay."""
+    """Assets to add to or update on one instance, and/or its metadata; omitted assets stay."""
 
-    locations: list[DataAssetRequest] = Field(
+    locations: list[DataAssetRequest] | None = Field(
+        default=None,
         min_length=1,
         description="Matched by location_uri: a new URI is added, a known one updated. All must be on the instance's storage_platform",
+    )
+    instance_metadata: InstanceMetadata | None = Field(
+        default=None,
+        description="Replaces this instance's metadata in full; `_catalog` is server-owned and kept. Omitted, the metadata is untouched",
     )

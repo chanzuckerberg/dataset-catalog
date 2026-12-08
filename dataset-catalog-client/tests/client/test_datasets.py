@@ -30,6 +30,7 @@ from catalog_client.models.copy import (
 )
 from catalog_client.models.dataset import (
     AuditLogEventType,
+    AuditLogOrder,
     DatasetAuditLogResponse,
     DatasetListSortOption,
     DatasetModality,
@@ -49,6 +50,7 @@ from catalog_client.models.instance import (
     DatasetInstanceResponse,
     DatasetInstanceUpdate,
     DatasetInstanceWithLocationsResponse,
+    InstanceMetadata,
     InstanceView,
 )
 from catalog_client.models.metadata import ObservationUnit
@@ -541,6 +543,26 @@ def test_history_parses_and_sends_skip(httpx_mock: HTTPXMock):
     params = httpx_mock.get_request().url.params
     assert params["skip"] == "5"
     assert params["event_type"] == "created"
+    assert "order" not in params
+
+
+async def test_history_sends_order_and_parses_instance_events(httpx_mock: HTTPXMock):
+    entry = {
+        "id": "audit-2",
+        "dataset_id": "uuid-1",
+        "event_type": "primary_changed",
+        "timestamp": "2024-01-02T00:00:00Z",
+        "db_created_at": "2024-01-02T00:00:00Z",
+        "snapshot": {},
+    }
+    httpx_mock.add_response(
+        url=re.compile(rf"{re.escape(BASE)}datasets/uuid-1/history\?.*"),
+        json={"total": 1, "limit": 10, "offset": 0, "results": [entry]},
+    )
+    async with _async_client() as client:
+        result = await client.history("uuid-1", order=AuditLogOrder.desc)
+    assert result.results[0].event_type is AuditLogEventType.primary_changed
+    assert httpx_mock.get_request().url.params["order"] == "desc"
 
 
 # --- Resolve ---
@@ -574,6 +596,26 @@ def test_resolve_defaults_to_exact_and_omits_platform(httpx_mock: HTTPXMock):
     params = httpx_mock.get_request().url.params
     assert params["scope"] == "exact"
     assert "storage_platform" not in params
+    assert "only_latest" not in params
+
+
+def test_iter_resolve_keeps_only_latest_on_every_page(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        url=RESOLVE_URL,
+        json={
+            "total": 2,
+            "limit": 1,
+            "results": [DATASET_RESPONSE],
+            "next_cursor": "cur-1",
+        },
+    )
+    httpx_mock.add_response(
+        url=RESOLVE_URL,
+        json={"total": 2, "limit": 1, "results": [], "next_cursor": None},
+    )
+    list(_sync_client().iter_resolve("s3://bucket/proj", only_latest=True, limit=1))
+    for request in httpx_mock.get_requests():
+        assert request.url.params["only_latest"] == "true"
 
 
 def test_resolve_rejects_limit_above_route_ceiling():
@@ -646,7 +688,7 @@ COPY_REQUEST = DatasetCopyRequest(
             source_relative_path="tomogram.zarr",
         )
     ],
-    lineage_metadata=CopyProvenance(hermes_job="job-8f21"),
+    lineage_metadata=CopyProvenance(hermes_job_id="job-8f21"),
 )
 
 COPY_RESPONSE = {
@@ -669,7 +711,7 @@ def test_copy_sends_copy_type_as_query_param(httpx_mock: HTTPXMock):
     body = json.loads(request.content)
     assert body["root_uri"] == "s3://czi-public/10053/"
     assert body["entries"][0]["source_relative_path"] == "tomogram.zarr"
-    assert body["lineage_metadata"]["hermes_job"] == "job-8f21"
+    assert body["lineage_metadata"]["hermes_job_id"] == "job-8f21"
 
 
 def test_copy_replay_parses_the_200_the_same_way_as_the_201(httpx_mock: HTTPXMock):
@@ -805,7 +847,7 @@ def test_copy_omits_provenance_keys_the_caller_never_set(httpx_mock: HTTPXMock):
     httpx_mock.add_response(url=COPY_URL, status_code=201, json=COPY_RESPONSE)
     _sync_client().copy("uuid-1", COPY_REQUEST, copy_type=CopyType.fork)
     body = json.loads(httpx_mock.get_request().content)
-    assert body["lineage_metadata"] == {"hermes_job": "job-8f21"}
+    assert body["lineage_metadata"] == {"hermes_job_id": "job-8f21"}
     assert "source_relative_path" in body["entries"][0]
     assert "encoding" not in body["entries"][0]
 
@@ -836,8 +878,23 @@ def test_search_omits_the_v170_filters_when_unset(httpx_mock: HTTPXMock):
     )
     _sync_client().search(q="x")
     params = httpx_mock.get_request().url.params
-    for absent in ("dataset_type", "observation_unit", "is_combined", "uri_prefix"):
+    for absent in (
+        "dataset_type",
+        "observation_unit",
+        "is_combined",
+        "uri_prefix",
+        "collection_id",
+    ):
         assert absent not in params
+
+
+def test_search_sends_collection_id(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        url=re.compile(rf"{re.escape(BASE)}datasets/search/\?.*"),
+        json={"total": 0, "limit": 10, "results": []},
+    )
+    _sync_client().search(collection_id="coll-1")
+    assert httpx_mock.get_request().url.params["collection_id"] == "coll-1"
 
 
 def test_response_does_not_invent_a_schema_version(httpx_mock: HTTPXMock):
@@ -1238,3 +1295,54 @@ async def test_async_iter_resolve_keeps_shape(httpx_mock: HTTPXMock):
         ]
     assert isinstance(results[0], DatasetResponseV2)
     assert all(r.url.params["shape"] == "v2" for r in httpx_mock.get_requests())
+
+
+def test_provenance_accepts_the_legacy_hermes_job_name():
+    """Callers written against `hermes_job` keep working, and send the key the API reads."""
+    provenance = CopyProvenance(hermes_job="job-1")
+    assert provenance.model_dump(exclude_none=True) == {"hermes_job_id": "job-1"}
+
+
+def test_copy_sends_instance_metadata(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(url=COPY_URL, status_code=201, json=COPY_RESPONSE)
+    request = COPY_REQUEST.model_copy(
+        update={
+            "instance_metadata": InstanceMetadata.model_validate(
+                {"instance_owner": "team-imaging", "ttl": 0, "tier": "cold"}
+            )
+        }
+    )
+    _sync_client().copy("uuid-1", request, copy_type=CopyType.mirror)
+    body = json.loads(httpx_mock.get_request().content)
+    assert body["instance_metadata"] == {
+        "instance_owner": "team-imaging",
+        "ttl": "1970-01-01T00:00:00Z",
+        "tier": "cold",
+    }
+
+
+def test_update_instance_can_send_only_metadata(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        method="PATCH", url=f"{INSTANCES_URL}/inst-1", json=INSTANCE_WITH_LOCATIONS
+    )
+    update = DatasetInstanceUpdate(
+        instance_metadata=InstanceMetadata(instance_owner="team-imaging")
+    )
+    _sync_client().update_instance("uuid-1", "inst-1", update)
+    body = json.loads(httpx_mock.get_request().content)
+    assert body == {"instance_metadata": {"instance_owner": "team-imaging"}}
+
+
+def test_create_never_sends_null_instance_metadata(httpx_mock: HTTPXMock):
+    """The route types instance_metadata as an object, so a null would 422."""
+    httpx_mock.add_response(method="POST", status_code=201, json=DATASET_RESPONSE)
+    _sync_client().create(_minimal_create())
+    body = json.loads(httpx_mock.get_request().content)
+    assert body["instance_metadata"] == {"instance_owner": None, "ttl": None}
+
+
+def test_update_omits_instance_metadata_unless_set(httpx_mock: HTTPXMock):
+    """An omitted value must not reach the wire, or a re-sent body could clear it."""
+    httpx_mock.add_response(method="PATCH", json=DATASET_RESPONSE)
+    _sync_client().update("uuid-1", _minimal_create())
+    assert "instance_metadata" not in json.loads(httpx_mock.get_request().content)

@@ -14,7 +14,10 @@ from catalog_client.models.governance import (
     GovernanceMetadata,
     GovernanceMetadataResponse,
 )
-from catalog_client.models.instance import DatasetInstanceWithLocationsResponse
+from catalog_client.models.instance import (
+    DatasetInstanceWithLocationsResponse,
+    InstanceMetadata,
+)
 from catalog_client.models.metadata import DatasetMetadata
 from catalog_client.models.quality import DataQualityChecks
 
@@ -43,6 +46,16 @@ class AuditLogEventType(str, enum.Enum):
     tombstoned = "tombstoned"
     lineage_added = "lineage_added"
     lineage_removed = "lineage_removed"
+    instance_added = "instance_added"
+    instance_removed = "instance_removed"
+    primary_changed = "primary_changed"
+
+
+class AuditLogOrder(str, enum.Enum):
+    """Timestamp order of a dataset's audit history."""
+
+    asc = "asc"
+    desc = "desc"
 
 
 class RecordStatus(str, enum.Enum):
@@ -161,6 +174,13 @@ class DatasetRequest(_DatasetBase):
         default=None,
         min_length=1,
         description="Prefix every location sits under; the server derives it when omitted. On update it selects which existing instance the locations describe",
+    )
+    # Not None: the create body is dumped with nulls kept, and the route
+    # rejects a null here. Empty is the no-op value — on update it leaves the
+    # instance's metadata untouched.
+    instance_metadata: InstanceMetadata = Field(
+        default_factory=InstanceMetadata,
+        description="Facts about the copy `locations` describe, stored on that instance as its metadata. On registration it lands on the primary; on update a non-empty value replaces it, empty leaves it untouched",
     )
     record_status: WritableRecordStatus | None = Field(
         default=None,

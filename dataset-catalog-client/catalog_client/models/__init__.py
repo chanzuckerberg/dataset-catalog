@@ -25,6 +25,7 @@ from catalog_client.models.copy import (
 )
 from catalog_client.models.dataset import (
     AuditLogEventType,
+    AuditLogOrder,
     DatasetAuditLogResponse,
     DatasetCreate,
     DatasetListSortOption,
@@ -54,6 +55,7 @@ from catalog_client.models.instance import (
     DatasetInstanceResponse,
     DatasetInstanceUpdate,
     DatasetInstanceWithLocationsResponse,
+    InstanceMetadata,
     InstanceView,
 )
 from catalog_client.models.lineage import (
@@ -84,6 +86,7 @@ from catalog_client.models.quality import DataQualityChecks
 __all__ = [
     "AssetType",
     "AuditLogEventType",
+    "AuditLogOrder",
     "BiologicalAnnotation",
     "ChannelMetadata",
     "ChannelNormalization",
@@ -120,6 +123,7 @@ __all__ = [
     "DatasetSortOption",
     "DatasetType",
     "DatasetWithRelationsResponse",
+    "InstanceMetadata",
     "InstanceView",
     "DatasetInstanceWithLocationsResponse",
     "DatasetInstanceUpdate",
