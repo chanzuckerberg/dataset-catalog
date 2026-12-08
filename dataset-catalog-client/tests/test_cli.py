@@ -1,5 +1,6 @@
 import json
 import re
+from typing import Any
 
 import boto3
 import pytest
@@ -233,6 +234,50 @@ def test_search_defaults_to_last_modified_without_q(httpx_mock: HTTPXMock, capsy
     assert "is_latest" not in request.url.params
 
 
+def test_search_forwards_v18_filters(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/search/\?.*"),
+        json=SEARCH_RESPONSE,
+    )
+    main(
+        [
+            "search",
+            "--cohort", "c1",
+            "--file-format", "h5ad",
+            "--storage-platform", "reef",
+            "--dataset-type", "processed",
+            "--observation-unit", "single_nucleus",
+            "--no-combined",
+            "--uri-prefix", "s3://bucket/proj/",
+            "--fields", "description,doi",
+        ]
+    )  # fmt: skip
+    params = httpx_mock.get_request().url.params
+    assert params["cohort"] == "c1"
+    assert params["file_format"] == "h5ad"
+    assert params["storage_platform"] == "reef"
+    assert params["dataset_type"] == "processed"
+    assert params["observation_unit"] == "single_nucleus"
+    assert params["is_combined"] == "false"
+    assert params["uri_prefix"] == "s3://bucket/proj/"
+    assert params.get_list("fields") == ["description", "doi"]
+
+
+def test_search_omits_is_combined_by_default(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/search/\?.*"),
+        json=SEARCH_RESPONSE,
+    )
+    main(["search"])
+    assert "is_combined" not in httpx_mock.get_request().url.params
+
+
+def test_search_rejects_unknown_storage_platform():
+    with pytest.raises(SystemExit) as exc:
+        main(["search", "--storage-platform", "bogus"])
+    assert exc.value.code == EXIT_USAGE
+
+
 def test_search_rejects_bad_modality():
     with pytest.raises(SystemExit):
         main(["search", "--modality", "bogus"])
@@ -258,6 +303,25 @@ def test_get_by_id(httpx_mock: HTTPXMock, capsys):
     )
     main(["get", "uuid-1"])
     assert _output(capsys)["id"] == "uuid-1"
+
+
+def test_get_include_tombstoned(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/uuid-1.*"),
+        json={**DATASET_RESPONSE, "tombstoned": True, "record_status": "tombstoned"},
+    )
+    main(["get", "uuid-1", "--include-tombstoned"])
+    assert httpx_mock.get_request().url.params["exclude_tombstoned"] == "false"
+    assert _output(capsys)["record_status"] == "tombstoned"
+
+
+def test_get_table_shows_record_status(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/uuid-1.*"),
+        json={**DATASET_RESPONSE, "record_status": "draft"},
+    )
+    main(["get", "uuid-1", "-o", "table"])
+    assert re.search(r"Status\s+draft", capsys.readouterr().out)
 
 
 def test_get_by_coordinates(httpx_mock: HTTPXMock, capsys):
@@ -294,8 +358,65 @@ def test_list_summarizes_by_default(httpx_mock: HTTPXMock, capsys):
         "modality": "sequencing",
         "dataset_type": "raw",
         "is_latest": True,
+        "record_status": None,
         "last_modified_at": "2024-01-01 00:00:00+00:00",
     }
+
+
+HISTORY_ENTRY: dict[str, Any] = {
+    "id": "audit-1",
+    "dataset_id": "uuid-1",
+    "event_type": "updated",
+    "actor": "token-1",
+    "actor_name": "Ada",
+    "actor_email": None,
+    "actor_team": "imaging",
+    "timestamp": "2026-01-02T00:00:00Z",
+    "db_created_at": "2026-01-02T00:00:01Z",
+    "snapshot": {},
+}
+
+
+def test_history_forwards_filters(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/uuid-1/history.*"),
+        json={"total": 1, "limit": 5, "offset": 0, "results": [HISTORY_ENTRY]},
+    )
+    main(
+        [
+            "history", "uuid-1",
+            "--event-type", "updated",
+            "--actor", "token-1",
+            "--since", "2026-01-01",
+            "--skip", "5",
+            "--limit", "5",
+        ]
+    )  # fmt: skip
+    params = httpx_mock.get_request().url.params
+    assert params["event_type"] == "updated"
+    assert params["actor"] == "token-1"
+    assert params["start_time"] == "2026-01-01T00:00:00"
+    assert "end_time" not in params
+    assert params["skip"] == "5"
+    assert params["limit"] == "5"
+    assert _output(capsys)["results"][0]["actor_name"] == "Ada"
+
+
+def test_history_table(httpx_mock: HTTPXMock, capsys):
+    httpx_mock.add_response(
+        url=re.compile(rf"{API}/datasets/uuid-1/history.*"),
+        json={"total": 1, "limit": 10, "offset": 0, "results": [HISTORY_ENTRY]},
+    )
+    main(["history", "uuid-1", "-o", "table"])
+    out = capsys.readouterr().out
+    assert "EVENT" in out and "updated" in out and "Ada" in out
+
+
+def test_history_rejects_bad_timestamp(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["history", "uuid-1", "--since", "yesterday"])
+    assert exc.value.code == EXIT_USAGE
+    assert "invalid ISO 8601 timestamp" in capsys.readouterr().err
 
 
 def test_lineage_walk_up(httpx_mock: HTTPXMock, capsys):

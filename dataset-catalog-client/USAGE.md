@@ -69,8 +69,15 @@ catalog get my-dataset --version 1.0.0 --project atlas
 catalog resolve s3://bucket/proj/raw/sample.h5ad
 catalog resolve /hpc/projects/x/run-01 --scope ancestor --storage-platform sf_hpc
 
+# Narrow by any v1.8 search filter
+catalog search --observation-unit single_nucleus --dataset-type processed --no-combined
+catalog search --uri-prefix s3://bucket/proj/ --storage-platform reef --fields description,doi
+
 # Exact-coordinate listing (compact summaries; --full for complete records)
 catalog list --project atlas --canonical-id my-dataset --all-versions
+
+# Audit log of one dataset: who changed what, and when
+catalog history 6f9d1c2e-...-uuid --event-type updated --since 2026-01-01
 
 # Walk provenance up (ancestors), down (derived datasets), or both
 catalog lineage 6f9d1c2e-...-uuid --direction up --depth 3
@@ -93,6 +100,11 @@ Useful flags:
 - `--sort` (`search`) — `relevance`, `alphabetical`, `last_modified`, `newest`, `oldest`. Defaults to `relevance` when `--q` is given, `last_modified` otherwise. This default is applied by the CLI only; the Python `datasets.search()` omits `sort` unless you pass one, leaving the choice to the server.
 - `--sort` (`list`) — `last_modified`, `newest`, `oldest` only; the list route has no relevance score and no alphabetical order. Unset leaves the choice to the server. Prefer `newest`/`oldest` for a `--cursor` walk: they sort on the immutable `created_at`, whereas `last_modified` can shift mid-walk and skip or repeat a record.
 - `--facets` (`search`) — request bucket counts alongside hits, e.g. `--facets organism,tissue`.
+- `--fields` (`search`) — comma-separated dataset fields to add to each lightweight hit, e.g. `--fields description,doi`.
+- `--storage-platform`, `--dataset-type`, `--observation-unit` (`search`) — validated against the installed client's enums, so a typo exits with code 2 instead of silently matching nothing.
+- `--combined` / `--no-combined` (`search`) — only combined or only uncombined datasets; omit both for no filter.
+- `--include-tombstoned` (`get`, `list`) — include deleted records; `record_status` in the output tells `draft`, `active`, and `tombstoned` apart.
+- `--since` / `--until` (`history`) — ISO 8601 timestamps bounding the audit window; `--skip`/`--limit` page it (this route pages by `skip`, not `offset`).
 - `--type` (`lineage`) — restrict the walk to one edge type (`version_of`, `transformed_from`, `copy_of`).
 
 Example `facets` output (`-o json`):

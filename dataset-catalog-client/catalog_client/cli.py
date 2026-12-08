@@ -15,6 +15,7 @@ Subcommands:
     get          fetch one full dataset record by UUID or coordinates
     resolve      find the dataset(s) registered at a file or directory URI
     list         exact-coordinate dataset listing
+    history      audit log of changes to one dataset
     lineage      walk provenance edges up/down from a dataset
     collections  browse collections and their entries
     checksum     hash a local path or S3 URI (no catalog credentials needed;
@@ -28,6 +29,7 @@ Exit codes:
 
 import argparse
 import dataclasses
+import datetime
 import json
 import logging
 import os
@@ -45,12 +47,15 @@ from catalog_client.exceptions import (
 )
 from catalog_client.models.asset import AssetType, LocationScope, StoragePlatform
 from catalog_client.models.dataset import (
+    AuditLogEventType,
     DatasetListSortOption,
     DatasetModality,
     DatasetRef,
     DatasetSortOption,
+    DatasetType,
 )
 from catalog_client.models.lineage import LineageType
+from catalog_client.models.metadata import ObservationUnit
 from catalog_client.utils.checksum import Algorithm, ChecksumResult, default_algorithm
 from catalog_client.utils.checksum._parallel import owned_s3_client
 from catalog_client.utils.checksum.generate import compute_for_s3
@@ -171,6 +176,7 @@ def _dataset_summary(ds: Any) -> dict:
         "modality": getattr(ds.modality, "value", ds.modality),
         "dataset_type": getattr(ds.dataset_type, "value", ds.dataset_type),
         "is_latest": getattr(ds, "is_latest", None),
+        "record_status": getattr(ds.record_status, "value", ds.record_status),
         "last_modified_at": str(getattr(ds, "last_modified_at", None)),
     }
 
@@ -204,7 +210,19 @@ def cmd_search(args: argparse.Namespace) -> None:
             assay=args.assay,
             disease=args.disease,
             development_stage=args.development_stage,
+            cohort=args.cohort,
+            file_format=args.file_format,
+            storage_platform=args.storage_platform,
+            dataset_type=DatasetType(args.dataset_type) if args.dataset_type else None,
+            observation_unit=(
+                ObservationUnit(args.observation_unit)
+                if args.observation_unit
+                else None
+            ),
+            is_combined=args.combined,
+            uri_prefix=args.uri_prefix,
             facets=args.facets.split(",") if args.facets else None,
+            fields=args.fields.split(",") if args.fields else None,
             sort=DatasetSortOption(sort),
             cursor=args.cursor,
             limit=args.limit,
@@ -249,6 +267,7 @@ def cmd_get(args: argparse.Namespace) -> None:
     with _client() as client:
         dataset = client.datasets.get(
             ref,
+            exclude_tombstoned=not args.include_tombstoned,
             include_lineage=args.lineage,
             include_collections=args.collections,
         )
@@ -267,6 +286,7 @@ def cmd_get(args: argparse.Namespace) -> None:
             ("modality", "Modality"),
             ("dataset_type", "Type"),
             ("is_latest", "Latest"),
+            ("record_status", "Status"),
             ("tombstoned", "Tombstoned"),
             ("description", "Description"),
             ("doi", "DOI"),
@@ -308,6 +328,7 @@ def cmd_list(args: argparse.Namespace) -> None:
             project=args.project,
             access_scope=args.access_scope,
             is_latest=None if args.all_versions else True,
+            exclude_tombstoned=not args.include_tombstoned,
             include_lineage=args.lineage,
             include_collections=args.collections,
             sort=DatasetListSortOption(args.sort) if args.sort else None,
@@ -323,6 +344,41 @@ def cmd_list(args: argparse.Namespace) -> None:
         _dump(out)
         return
     _print_table(summaries, _DATASET_COLUMNS)
+
+
+def cmd_history(args: argparse.Namespace) -> None:
+    with _client() as client:
+        response = client.datasets.history(
+            args.dataset_id,
+            actor=args.actor,
+            event_type=AuditLogEventType(args.event_type) if args.event_type else None,
+            start_time=args.since,
+            end_time=args.until,
+            skip=args.skip,
+            limit=args.limit,
+        )
+    if args.output == "json":
+        _dump(_model(response))
+        return
+    _print_table(
+        [_model(entry) for entry in response.results],
+        [
+            ("timestamp", "TIMESTAMP"),
+            ("event_type", "EVENT"),
+            ("actor_name", "ACTOR"),
+            ("actor_team", "TEAM"),
+            ("id", "ID"),
+        ],
+    )
+
+
+def _timestamp(value: str) -> datetime.datetime:
+    try:
+        return datetime.datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid ISO 8601 timestamp: {value!r}"
+        ) from None
 
 
 # --------------------------------------------------------------------- lineage
@@ -704,7 +760,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--access-scope")
     p.add_argument("--modality")
+    p.add_argument("--cohort")
+    p.add_argument("--file-format")
+    p.add_argument(
+        "--storage-platform", choices=[platform.value for platform in StoragePlatform]
+    )
+    p.add_argument("--dataset-type", choices=[member.value for member in DatasetType])
+    p.add_argument(
+        "--observation-unit", choices=[member.value for member in ObservationUnit]
+    )
+    p.add_argument(
+        "--combined",
+        action=argparse.BooleanOptionalAction,
+        help="only combined datasets (--no-combined: only uncombined); default: both",
+    )
+    p.add_argument(
+        "--uri-prefix", help="only datasets with a location under this URI prefix"
+    )
     p.add_argument("--facets", help="comma-separated facet fields to count")
+    p.add_argument("--fields", help="comma-separated dataset fields to add to each hit")
     p.add_argument(
         "--sort",
         choices=[option.value for option in DatasetSortOption],
@@ -741,6 +815,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--lineage", action="store_true", help="embed lineage edges")
     p.add_argument("--collections", action="store_true", help="embed collections")
+    p.add_argument(
+        "--include-tombstoned",
+        action="store_true",
+        help="return the record even if it has been deleted",
+    )
     p.set_defaults(func=cmd_get)
 
     p = sub.add_parser(
@@ -783,6 +862,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--collections", action="store_true")
     p.add_argument("--full", action="store_true", help="full records, not summaries")
     p.add_argument(
+        "--include-tombstoned",
+        action="store_true",
+        help="also list deleted records",
+    )
+    p.add_argument(
         "--sort",
         choices=[option.value for option in DatasetListSortOption],
         help=(
@@ -793,6 +877,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_cursor_paging(p, limit=100, offset=True)
     p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser(
+        "history", parents=[common], help="audit log of changes to one dataset"
+    )
+    p.add_argument("dataset_id", help="dataset UUID")
+    p.add_argument("--actor", help="only events by this token ID")
+    p.add_argument(
+        "--event-type", choices=[member.value for member in AuditLogEventType]
+    )
+    p.add_argument(
+        "--since", type=_timestamp, help="ISO 8601 start time, e.g. 2026-01-01"
+    )
+    p.add_argument("--until", type=_timestamp, help="ISO 8601 end time")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--skip", type=int, default=0, help="skip N entries")
+    p.set_defaults(func=cmd_history)
 
     p = sub.add_parser(
         "lineage", parents=[common], help="walk provenance edges from a dataset"

@@ -129,6 +129,7 @@ catalog facets --fields organism,tissue,assay,project
 catalog get <dataset-uuid> --lineage
 catalog resolve s3://bucket/proj/raw/sample.h5ad
 catalog lineage <dataset-uuid> --direction up
+catalog history <dataset-uuid> --event-type updated
 ```
 
 The `checksum` subcommand hashes data instead of querying the catalog, so it needs no catalog URL or token (only AWS credentials for `s3://` paths):
