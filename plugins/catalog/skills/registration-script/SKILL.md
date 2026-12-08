@@ -142,16 +142,12 @@ filter the CLI lacks. Plugin hooks auto-approve all of these reads.
   the records `resolve` returns.
 - **Lineage parents:** find the parent's UUID or coordinates (`DatasetRef`) and confirm the exact
   record with the user before it goes into `mapping.json`.
-- **Exact filters beat free text.** `q` is OR-tokenized (`red blood cell` matches `red OR blood OR
-  cell`), so multi-word terms return false positives. Confirm a stored value with one facet request,
-  then filter on it; never guess a controlled value. Zero hits for a phrase does not mean absent.
-- **Pagination:** `datasets/search/` and `resolve` are cursor-only (pass `next_cursor` back as
-  `cursor`; `null` = done); the list route takes a cursor or `offset` up to 10000; collections,
-  lineage and history use `offset` + `limit`. Keep filters and sort identical across a walk. The SDK's
-  `iter_search` / `iter_all` / `iter_resolve` manage cursors.
+- **Query semantics** (OR-tokenized `q`, facets before filtering, resolve scopes, cursor paging,
+  what search output omits, report only what came back): `catalog-search`. On the list route a
+  cursor or `offset` up to 10000 works; collections, lineage and history use `offset` + `limit`.
+  The SDK's `iter_search` / `iter_all` / `iter_resolve` manage cursors.
 - `incoming_lineage`, `outgoing_lineage` and `collections` are `null` unless requested
   (`--lineage` / `--collections`); never conclude "no lineage" from a response that left them off.
-- Report only ids, owners, locations and counts that came back from the API in this session.
 
 ## Lineage and collections
 

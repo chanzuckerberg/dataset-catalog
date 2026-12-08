@@ -30,22 +30,28 @@ import re
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _env import TOKEN_VAR, URL_VAR, catalog_settings, env_from_url  # noqa: E402
+from _env import (  # noqa: E402
+    TOKEN_VAR,
+    URL_VAR,
+    Unreachable,
+    catalog_settings,
+    env_from_url,
+    get,
+)
 
 TIMEOUT = 30.0
 SPEC_PATH = "/api/v1/meta/openapi.json"
 SPEC_TTL_SECONDS = 3600
 ROUTES = {"search": "/api/v1/datasets/search/", "resolve": "/api/v1/datasets/resolve"}
 DEFAULT_MAX_RESULTS = 1000
-# The API lists enumerations for facets/fields/sort in prose, not as a JSON-schema enum.
+# Stopgap: the API lists the facets/fields/sort enumerations in prose rather than as a schema
+# enum. Used only when no enum is present; drop it once the API emits enums.
 ALLOWED_VALUES_RE = re.compile(r"Allowed values:\s*([^.]+)")
 COMPACT_KEYS = (
     "id",
@@ -80,25 +86,6 @@ class Param:
     maximum: int | None = None
 
 
-def get(url: str, token: str) -> tuple[int, object]:
-    request = urllib.request.Request(
-        url, headers={"X-catalog-api-token": token, "Accept": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            status, body = response.status, response.read()
-    except urllib.error.HTTPError as exc:
-        status, body = exc.code, exc.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise CatalogRequestError(
-            f"could not reach {url}: {getattr(exc, 'reason', exc)}. Check network/VPN."
-        ) from exc
-    try:
-        return status, json.loads(body.decode("utf-8"))
-    except ValueError:
-        return status, None
-
-
 def _detail(body: object) -> str:
     if isinstance(body, dict) and "detail" in body:
         detail = body["detail"]
@@ -114,7 +101,12 @@ def _detail(body: object) -> str:
 
 
 def fetch_json(url: str, token: str) -> object:
-    status, body = get(url, token)
+    try:
+        status, body = get(url, token, timeout=TIMEOUT)
+    except Unreachable as exc:
+        raise CatalogRequestError(
+            f"could not reach {url.split('?')[0]}: {exc}. Check network/VPN."
+        ) from exc
     if status == 200:
         return body
     if status == 401:
@@ -168,6 +160,7 @@ def resolve_schema(schema: dict, components: dict) -> dict:
 
 
 def route_params(spec: dict, path: str) -> list[Param]:
+    """Query parameters of GET `path`, minus `cursor`, which the page walk manages itself."""
     try:
         operation = spec["paths"][path]["get"]
     except KeyError:
@@ -177,7 +170,7 @@ def route_params(spec: dict, path: str) -> list[Param]:
     components = spec.get("components", {}).get("schemas", {})
     params = []
     for raw in operation.get("parameters", []):
-        if raw.get("in") != "query":
+        if raw.get("in") != "query" or raw["name"] == "cursor":
             continue
         raw_schema = raw.get("schema", {})
         schema = resolve_schema(raw_schema, components)
@@ -195,7 +188,7 @@ def route_params(spec: dict, path: str) -> list[Param]:
             Param(
                 name=raw["name"],
                 kind=kind,
-                choices=list(choices) if choices else None,
+                choices=choices or None,
                 description=description,
                 default=raw_schema.get("default", schema.get("default")),
                 required=bool(raw.get("required")),
@@ -215,21 +208,28 @@ def parse_bool(text: str) -> bool:
 
 
 def add_param_options(
-    parser: argparse.ArgumentParser, params: list[Param], skip: set[str]
+    parser: argparse.ArgumentParser,
+    params: list[Param],
+    skip: frozenset[str] | set[str] = frozenset(),
 ) -> None:
     for param in params:
         if param.name in skip:
             continue
         kwargs: dict = {"help": param.description.split("\n")[0][:200] or None}
         if param.kind == "boolean":
-            kwargs.update(type=parse_bool, metavar="true|false")
+            kwargs["type"] = parse_bool
         elif param.kind == "integer":
-            kwargs.update(type=int, metavar="N")
+            kwargs["type"] = int
         elif param.kind == "array":
-            kwargs.update(action="append", metavar="VALUE")
+            kwargs["action"] = "append"
         if param.choices:
             kwargs["choices"] = param.choices
-            kwargs.pop("metavar", None)
+        else:
+            kwargs["metavar"] = {
+                "boolean": "true|false",
+                "integer": "N",
+                "array": "VALUE",
+            }.get(param.kind, param.name.upper())
         if param.required:
             parser.add_argument(param.name, **kwargs)
         else:
@@ -249,32 +249,27 @@ def query_from_args(args: argparse.Namespace, params: list[Param]) -> dict:
 
 
 def walk(fetch, path: str, query: dict, follow: bool, max_results: int) -> dict:
+    first = None
     results: list = []
-    total = None
-    facets = None
     cursor = None
     while True:
-        page_query = dict(query)
-        if cursor:
-            page_query["cursor"] = cursor
-        page = fetch(path, page_query)
+        page = fetch(path, {**query, "cursor": cursor} if cursor else query)
         if not isinstance(page, dict):
             raise CatalogRequestError(f"unexpected response from {path}.")
-        if total is None:
-            total = page.get("total")
-            facets = page.get("facets")
+        first = first or page
         results.extend(page.get("results") or [])
         cursor = page.get("next_cursor")
         if not follow or not cursor or len(results) >= max_results:
             break
+    del results[max_results:]
     out = {
-        "total": total,
-        "returned": min(len(results), max_results),
+        "total": first.get("total"),
+        "returned": len(results),
         "next_cursor": cursor,
-        "results": results[:max_results],
+        "results": results,
     }
-    if facets is not None:
-        out["facets"] = facets
+    if first.get("facets") is not None:
+        out["facets"] = first["facets"]
     return out
 
 
@@ -314,7 +309,7 @@ def format_params(route: str, params: list[Param]) -> str:
     return "\n".join(lines)
 
 
-def build_parser(spec: dict | None) -> argparse.ArgumentParser:
+def build_parser(params: dict[str, list[Param]]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Read-only catalog search driven by the live API spec."
     )
@@ -328,12 +323,9 @@ def build_parser(spec: dict | None) -> argparse.ArgumentParser:
         "route", nargs="?", choices=sorted(ROUTES), default="search"
     )
 
-    search_params = route_params(spec, ROUTES["search"]) if spec else []
-    resolve_params = route_params(spec, ROUTES["resolve"]) if spec else []
-
-    for name, params in (("search", search_params), ("resolve", resolve_params)):
+    for name in ROUTES:
         cmd = sub.add_parser(name, help=f"GET {ROUTES[name]}")
-        add_param_options(cmd, params, skip={"cursor"})
+        add_param_options(cmd, params[name])
         cmd.add_argument(
             "--all", action="store_true", help="follow next_cursor until done or --max"
         )
@@ -352,18 +344,15 @@ def build_parser(spec: dict | None) -> argparse.ArgumentParser:
     facets_cmd = sub.add_parser(
         "facets", help="bucket counts for one or more facet fields"
     )
-    facet_param = next((p for p in search_params if p.name == "facets"), None)
+    facet_param = next((p for p in params["search"] if p.name == "facets"), None)
     facets_cmd.add_argument(
         "field",
         nargs="+",
-        choices=facet_param.choices if facet_param and facet_param.choices else None,
+        choices=facet_param.choices if facet_param else None,
         help="facet field(s) to count",
     )
-    add_param_options(
-        facets_cmd,
-        search_params,
-        skip={"cursor", "facets", "fields", "limit", "hydrate", "sort", "shape"},
-    )
+    # Only what this subcommand sets itself is hidden; other search options pass through.
+    add_param_options(facets_cmd, params["search"], skip={"facets", "limit"})
     return parser
 
 
@@ -381,10 +370,10 @@ def run(argv: list[str]) -> int:
         return EXIT_USAGE
     print(f"env={env_from_url(url)} url={url}", file=sys.stderr)
 
-    refresh = "--refresh-spec" in argv
-    spec = load_spec(url, token, refresh=refresh)
-    parser = build_parser(spec)
-    args = parser.parse_args(argv)
+    # The parser is built from the spec, so this flag has to be read before argparse exists.
+    spec = load_spec(url, token, refresh="--refresh-spec" in argv)
+    params = {route: route_params(spec, path) for route, path in ROUTES.items()}
+    args = build_parser(params).parse_args(argv)
 
     def fetch(path: str, query: dict) -> object:
         return fetch_json(
@@ -392,29 +381,29 @@ def run(argv: list[str]) -> int:
         )
 
     if args.command == "params":
-        print(format_params(args.route, route_params(spec, ROUTES[args.route])))
+        print(format_params(args.route, params[args.route]))
         return 0
 
     if args.command == "facets":
-        params = route_params(spec, ROUTES["search"])
-        query = query_from_args(args, params)
-        query.update(facets=args.field, limit=1)
-        page = walk(fetch, ROUTES["search"], query, follow=False, max_results=1)
+        query = query_from_args(args, params["search"])
+        page = fetch(ROUTES["search"], {**query, "facets": args.field, "limit": 1})
+        if not isinstance(page, dict):
+            raise CatalogRequestError(f"unexpected response from {ROUTES['search']}.")
         print(
             json.dumps(
-                {"total": page["total"], "facets": page.get("facets") or {}}, indent=1
+                {"total": page.get("total"), "facets": page.get("facets") or {}},
+                indent=1,
             )
         )
         return 0
 
-    params = route_params(spec, ROUTES[args.command])
-    query = query_from_args(args, params)
-    limit = next((p for p in params if p.name == "limit"), None)
+    route_param_list = params[args.command]
+    query = query_from_args(args, route_param_list)
+    limit = next((p for p in route_param_list if p.name == "limit"), None)
     if args.all and "limit" not in query and limit and limit.maximum:
-        # Biggest page the route allows; hydrated search pages are capped lower by the API.
         query["limit"] = (
-            min(limit.maximum, 100) if query.get("hydrate") == "true" else limit.maximum
-        )
+            limit.maximum
+        )  # fewest round trips; the API 422s if a mode caps lower
     page = walk(
         fetch, ROUTES[args.command], query, follow=args.all, max_results=args.max
     )

@@ -1,8 +1,10 @@
 import importlib
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 from _support import SCRIPTS, clean_env, run_script
@@ -11,6 +13,21 @@ sys.path.insert(0, str(SCRIPTS))
 search_catalog = importlib.import_module("search_catalog")
 
 SCRIPT = SCRIPTS / "search_catalog.py"
+SEARCH, RESOLVE = search_catalog.ROUTES["search"], search_catalog.ROUTES["resolve"]
+
+
+def params(route):
+    return {
+        p.name: p
+        for p in search_catalog.route_params(SPEC, search_catalog.ROUTES[route])
+    }
+
+
+def all_params():
+    return {
+        route: search_catalog.route_params(SPEC, path)
+        for route, path in search_catalog.ROUTES.items()
+    }
 
 
 def _query_param(name, schema, description="", required=False):
@@ -120,39 +137,36 @@ SPEC = {
 
 class RouteParamsTest(unittest.TestCase):
     def test_reads_every_query_param_with_its_shape(self):
-        params = {
-            p.name: p
-            for p in search_catalog.route_params(SPEC, "/api/v1/datasets/search/")
-        }
-        self.assertNotIn("X-Trace", params)
-        self.assertEqual(params["cell_type"].kind, "string")
-        self.assertEqual(params["is_latest"].kind, "boolean")
-        self.assertEqual(params["facets"].kind, "array")
-        self.assertEqual(params["facets"].choices, ["project", "tissue", "cell_type"])
-        self.assertEqual(params["sort"].choices, ["relevance", "newest"])
-        self.assertEqual(params["limit"].maximum, 1000)
-        self.assertEqual(params["limit"].default, 10)
+        params_of = params("search")
+        self.assertNotIn("X-Trace", params_of)
+        self.assertNotIn("cursor", params_of)
+        self.assertEqual(params_of["cell_type"].kind, "string")
+        self.assertEqual(params_of["is_latest"].kind, "boolean")
+        self.assertEqual(params_of["facets"].kind, "array")
+        self.assertEqual(
+            params_of["facets"].choices, ["project", "tissue", "cell_type"]
+        )
+        self.assertEqual(params_of["sort"].choices, ["relevance", "newest"])
+        self.assertEqual(params_of["limit"].maximum, 1000)
+        self.assertEqual(params_of["limit"].default, 10)
 
     def test_resolves_ref_enums_and_required_flags(self):
-        params = {
-            p.name: p
-            for p in search_catalog.route_params(SPEC, "/api/v1/datasets/resolve")
-        }
-        self.assertTrue(params["uri"].required)
-        self.assertEqual(params["scope"].choices, ["exact", "ancestor", "descendant"])
-        self.assertEqual(params["scope"].default, "exact")
+        params_of = params("resolve")
+        self.assertTrue(params_of["uri"].required)
+        self.assertEqual(
+            params_of["scope"].choices, ["exact", "ancestor", "descendant"]
+        )
+        self.assertEqual(params_of["scope"].default, "exact")
 
     def test_missing_route_is_reported(self):
         with self.assertRaises(search_catalog.CatalogRequestError):
-            search_catalog.route_params({"paths": {}}, "/api/v1/datasets/search/")
+            search_catalog.route_params({"paths": {}}, SEARCH)
 
 
 class ParserTest(unittest.TestCase):
     def setUp(self):
-        self.parser = search_catalog.build_parser(SPEC)
-        self.search_params = search_catalog.route_params(
-            SPEC, "/api/v1/datasets/search/"
-        )
+        self.params = all_params()
+        self.parser = search_catalog.build_parser(self.params)
 
     def test_new_filter_becomes_an_option_without_code_changes(self):
         args = self.parser.parse_args(
@@ -168,7 +182,7 @@ class ParserTest(unittest.TestCase):
                 "cell_type",
             ]
         )
-        query = search_catalog.query_from_args(args, self.search_params)
+        query = search_catalog.query_from_args(args, self.params["search"])
         self.assertEqual(
             query,
             {
@@ -178,61 +192,48 @@ class ParserTest(unittest.TestCase):
             },
         )
 
-    def test_rejects_unknown_filters_and_bad_choices(self):
+    def test_rejects_unknown_filters_bad_choices_and_manual_cursors(self):
         for argv in (
             ["search", "--colour", "red"],
             ["search", "--sort", "sideways"],
             ["search", "--facets", "colour"],
             ["search", "--is-latest", "maybe"],
+            ["search", "--cursor", "abc"],
             ["facets", "colour"],
             ["resolve", "s3://b/p/", "--scope", "upwards"],
             ["resolve"],
         ):
-            with self.assertRaises(SystemExit, msg=argv):
-                with open("/dev/null", "w") as sink:
-                    stderr, sys.stderr = sys.stderr, sink
-                    try:
-                        self.parser.parse_args(argv)
-                    finally:
-                        sys.stderr = stderr
-
-    def test_cursor_is_managed_by_the_script_not_the_user(self):
-        with self.assertRaises(SystemExit):
-            with open("/dev/null", "w") as sink:
-                stderr, sys.stderr = sys.stderr, sink
-                try:
-                    self.parser.parse_args(["search", "--cursor", "abc"])
-                finally:
-                    sys.stderr = stderr
+            with (
+                self.subTest(argv=argv),
+                self.assertRaises(SystemExit),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.parser.parse_args(argv)
 
     def test_resolve_uri_is_positional(self):
         args = self.parser.parse_args(["resolve", "s3://b/p/", "--scope", "ancestor"])
-        params = search_catalog.route_params(SPEC, "/api/v1/datasets/resolve")
         self.assertEqual(
-            search_catalog.query_from_args(args, params),
+            search_catalog.query_from_args(args, self.params["resolve"]),
             {"uri": "s3://b/p/", "scope": "ancestor"},
         )
 
 
 class WalkTest(unittest.TestCase):
-    def pages(self):
-        return {
-            None: {
-                "total": 5,
-                "next_cursor": "c1",
-                "results": [1, 2],
-                "facets": {"tissue": []},
-            },
-            "c1": {"total": 5, "next_cursor": "c2", "results": [3, 4]},
-            "c2": {"total": 5, "next_cursor": None, "results": [5]},
-        }
+    PAGES = {
+        None: {
+            "total": 5,
+            "next_cursor": "c1",
+            "results": [1, 2],
+            "facets": {"tissue": []},
+        },
+        "c1": {"total": 5, "next_cursor": "c2", "results": [3, 4]},
+        "c2": {"total": 5, "next_cursor": None, "results": [5]},
+    }
 
     def fetch(self, calls):
-        pages = self.pages()
-
         def _fetch(path, query):
             calls.append(dict(query))
-            return pages[query.get("cursor")]
+            return self.PAGES[query.get("cursor")]
 
         return _fetch
 

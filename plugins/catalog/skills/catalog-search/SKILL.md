@@ -52,7 +52,9 @@ Repeatable array options (`--facets`, `--fields`) are passed once per value. Boo
 
 - `total` is the count for the whole query; `returned` is how many results are in this output;
   `next_cursor` non-null means more pages exist (`--all` follows them, capped by `--max`,
-  default 1000). Zero hits on a free-text phrase does not prove absence: try an exact filter.
+  default 1000). `--all` asks for the route's largest page unless you pass `--limit`; with
+  `--hydrate true` pass `--limit 100`, the API's ceiling for hydrated pages. Zero hits on a
+  free-text phrase does not prove absence: try an exact filter.
 - `--q` is OR-tokenized: `red blood cell` matches `red` or `blood` or `cell`, ranked by closeness.
   Use it to find candidates, then narrow with exact filters.
 - Search returns **hits** (id, canonical_id, version, name, modality, dataset_type, project,
@@ -84,6 +86,5 @@ Repeatable array options (`--facets`, `--fields`) are passed once per value. Boo
 
 - To show the user what you found in the catalog UI: `<CATALOG_API_URL>/search?project=<project>&sort=last_modified`
   (the link the registration template prints; needs SSO login).
-- A duplicate check or a lineage parent lookup before registering: `registration-script`, search
-  patterns, which also covers the `catalog` CLI, list-by-signature, lineage and collection reads.
-  The CLI knows only the filters compiled into it; this script knows the live set.
+- Duplicate checks, lineage-parent confirmation, list-by-signature, lineage and collection reads:
+  `registration-script`, search patterns.
