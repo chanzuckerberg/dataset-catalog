@@ -220,7 +220,6 @@ def cmd_search(args: argparse.Namespace) -> None:
             assay=args.assay,
             disease=args.disease,
             development_stage=args.development_stage,
-            cohort=args.cohort,
             file_format=args.file_format,
             storage_platform=args.storage_platform,
             dataset_type=DatasetType(args.dataset_type) if args.dataset_type else None,
@@ -851,7 +850,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--access-scope")
     p.add_argument("--modality")
-    p.add_argument("--cohort")
     p.add_argument("--file-format")
     p.add_argument(
         "--storage-platform", choices=[platform.value for platform in StoragePlatform]

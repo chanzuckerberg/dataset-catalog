@@ -242,7 +242,6 @@ def test_search_forwards_v18_filters(httpx_mock: HTTPXMock, capsys):
     main(
         [
             "search",
-            "--cohort", "c1",
             "--file-format", "h5ad",
             "--storage-platform", "reef",
             "--dataset-type", "processed",
@@ -253,7 +252,6 @@ def test_search_forwards_v18_filters(httpx_mock: HTTPXMock, capsys):
         ]
     )  # fmt: skip
     params = httpx_mock.get_request().url.params
-    assert params["cohort"] == "c1"
     assert params["file_format"] == "h5ad"
     assert params["storage_platform"] == "reef"
     assert params["dataset_type"] == "processed"
