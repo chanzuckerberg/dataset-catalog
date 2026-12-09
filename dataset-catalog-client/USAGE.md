@@ -54,6 +54,8 @@ Each subcommand prints a human-readable **table** when stdout is a terminal and
 and `... | jq` still works unchanged. Force either format with `-o/--output
 table|json`.
 
+`catalog --version` prints the installed `catalog-client` version.
+
 ```bash
 # Full-text + faceted search (lightweight hits; latest versions only by default)
 catalog search --q "brightfield" --organism "Homo sapiens" --limit 5

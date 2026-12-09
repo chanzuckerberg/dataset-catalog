@@ -1,3 +1,4 @@
+import importlib.metadata
 import json
 import re
 from typing import Any
@@ -85,6 +86,14 @@ def _env(monkeypatch):
 
 def _output(capsys) -> dict:
     return json.loads(capsys.readouterr().out)
+
+
+def test_version_prints_installed_version_without_a_subcommand(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["--version"])
+    assert exc.value.code == 0
+    expected = importlib.metadata.version("catalog-client")
+    assert capsys.readouterr().out.strip() == f"catalog {expected}"
 
 
 def test_missing_env_exits_usage(monkeypatch):

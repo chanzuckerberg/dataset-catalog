@@ -32,6 +32,7 @@ import argparse
 import dataclasses
 import datetime
 import enum
+import importlib.metadata
 import json
 import logging
 import os
@@ -840,6 +841,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="catalog",
         description="Query the Scientific Dataset Catalog (read-only).",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {importlib.metadata.version('catalog-client')}",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
