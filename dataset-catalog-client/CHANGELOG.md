@@ -28,6 +28,20 @@
   algorithm labels, file hashes, and existing checksummed assets remain unchanged.
   Recompute older nested-folder checksums before comparing them with new values.
 
+## [1.7.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-client-v1.6.0...catalog-client-v1.7.0) (2026-12-09)
+
+
+### Features
+
+* **client:** support mirror copies, dataset instances and shape=v2 ([#102](https://github.com/chanzuckerberg/dataset-catalog/issues/102)) ([a643c04](https://github.com/chanzuckerberg/dataset-catalog/commit/a643c0473254a4301f2bd44757861795a6559904))
+
+
+### Miscellaneous
+
+* **deps:** bump certifi in /dataset-catalog-client ([#91](https://github.com/chanzuckerberg/dataset-catalog/issues/91)) ([ccd1d3c](https://github.com/chanzuckerberg/dataset-catalog/commit/ccd1d3ca0f080d983d8aaa95e480b9a9b2422e94))
+* **deps:** bump filelock in /dataset-catalog-client ([#113](https://github.com/chanzuckerberg/dataset-catalog/issues/113)) ([f522658](https://github.com/chanzuckerberg/dataset-catalog/commit/f5226584cfc06d6db1a16f37fa3aa16dc5f934ce))
+* **deps:** bump tornado from 6.5.5 to 6.6.1 in /dataset-catalog-client ([#99](https://github.com/chanzuckerberg/dataset-catalog/issues/99)) ([7e46bf4](https://github.com/chanzuckerberg/dataset-catalog/commit/7e46bf4d85b1fb7896d73ee270281918e852f2ea))
+
 ## [1.6.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-client-v1.5.0...catalog-client-v1.6.0) (2026-11-18)
 
 
