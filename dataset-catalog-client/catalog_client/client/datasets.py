@@ -37,7 +37,6 @@ from catalog_client.models.instance import (
     DatasetInstanceResponse,
     DatasetInstanceUpdate,
     DatasetInstanceWithLocationsResponse,
-    InstanceView,
 )
 from catalog_client.models.metadata import ObservationUnit
 from catalog_client.models.pagination import CursorPaginatedResponse, PaginatedResponse
@@ -303,45 +302,6 @@ def _shape_params(shape: DatasetShape) -> dict:
     return {"shape": "v2"} if DatasetShape(shape) is DatasetShape.v2 else {}
 
 
-def _build_view_params(
-    shape: DatasetShape,
-    instance: InstanceView | None,
-    root_uri: str | None,
-    storage_platform: StoragePlatform | str | None,
-    *,
-    send_platform: bool,
-) -> dict:
-    """Query params choosing the dataset body and which instances it carries.
-
-    `send_platform` is False on search and resolve, where `storage_platform`
-    is already sent as the location filter and doubles as the instance
-    filter; on get and list it only selects instances, so it is sent here.
-    Misuse is rejected locally with the message the server's 422 carries.
-    """
-    shape = DatasetShape(shape)
-    filtering = instance is InstanceView.filter
-    if filtering and root_uri is None and storage_platform is None:
-        raise CatalogUsageError(
-            "instance=InstanceView.filter needs storage_platform, root_uri, or both"
-        )
-    if not filtering and root_uri is not None:
-        raise CatalogUsageError(
-            "root_uri selects instances only with instance=InstanceView.filter"
-        )
-    if send_platform and not filtering and storage_platform is not None:
-        raise CatalogUsageError(
-            "storage_platform selects instances only with instance=InstanceView.filter"
-        )
-    params = _shape_params(shape)
-    if instance is not None:
-        params["instance"] = instance.value
-    if root_uri is not None:
-        params["root_uri"] = root_uri
-    if send_platform and storage_platform is not None:
-        params["storage_platform"] = StoragePlatform(storage_platform).value
-    return params
-
-
 def _build_instance_list_params(
     storage_platform: StoragePlatform | None,
     is_primary: bool | None,
@@ -410,9 +370,6 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]: ...
 
     @overload
@@ -434,9 +391,6 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]: ...
 
     def list(
@@ -457,9 +411,6 @@ class DatasetClient(_SyncBase):
         limit: int = 100,
         include_total: bool = True,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> (
         CursorPaginatedResponse[DatasetWithRelationsResponse]
         | CursorPaginatedResponse[DatasetWithRelationsResponseV2]
@@ -478,9 +429,8 @@ class DatasetClient(_SyncBase):
         `total` as None on the response.
 
         `shape=DatasetShape.v2` returns `DatasetWithRelationsResponseV2`,
-        which drops the flat `locations`. `instance` picks which copies each
-        record carries; `storage_platform` and `root_uri` narrow them and
-        need `instance=InstanceView.filter` — they do not filter datasets.
+        which groups every live location under `instances` instead of the
+        flat `locations`.
         """
         params = _build_list_params(
             canonical_id,
@@ -498,11 +448,7 @@ class DatasetClient(_SyncBase):
             limit,
             include_total,
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=True
-            )
-        )
+        params.update(_shape_params(shape))
         response = self._get(f"{_PREFIX}/", params=params)
         return _list_page_model(DatasetShape(shape)).model_validate(response.json())
 
@@ -522,9 +468,6 @@ class DatasetClient(_SyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> Iterator[DatasetWithRelationsResponse]: ...
 
     @overload
@@ -543,9 +486,6 @@ class DatasetClient(_SyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> Iterator[DatasetWithRelationsResponseV2]: ...
 
     def iter_all(
@@ -563,9 +503,6 @@ class DatasetClient(_SyncBase):
         sort: DatasetListSortOption | None = None,
         limit: int = 100,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> Iterator[DatasetWithRelationsResponse | DatasetWithRelationsResponseV2]:
         """Walk every matching dataset, following cursors until exhausted.
 
@@ -592,9 +529,6 @@ class DatasetClient(_SyncBase):
                 limit=limit,
                 include_total=False,
                 shape=shape,
-                instance=instance,
-                storage_platform=storage_platform,
-                root_uri=root_uri,
             )
             yield from page.results
             following = _next_cursor(page.next_cursor, cursor, len(page.results))
@@ -632,8 +566,6 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchPage: ...
 
     @overload
@@ -666,8 +598,6 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchPageV2: ...
 
     def search(
@@ -699,8 +629,6 @@ class DatasetClient(_SyncBase):
         limit: int = 10,
         hydrate: bool = False,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> DatasetSearchPage | DatasetSearchPageV2:
         """Full-text and faceted search over the dataset index.
 
@@ -715,10 +643,8 @@ class DatasetClient(_SyncBase):
         `hydrate=True` to get full `DatasetResponse` records instead (one
         extra query per page, and `limit` is capped at 100).
 
-        `shape`, `instance` and `root_uri` only shape hydrated records —
-        `DatasetResponseV2` under `shape=DatasetShape.v2`. With
-        `instance=InstanceView.filter`, `storage_platform` narrows the
-        instances as well as the matches.
+        `shape` only affects hydrated records: `DatasetResponseV2` under
+        `shape=DatasetShape.v2`.
         """
         params = _build_search_params(
             q,
@@ -747,11 +673,7 @@ class DatasetClient(_SyncBase):
             limit,
             hydrate,
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=False
-            )
-        )
+        params.update(_shape_params(shape))
         response = self._get(f"{_PREFIX}/search/", params=params)
         return _validate_search_page(response.json(), hydrate, DatasetShape(shape))
 
@@ -804,8 +726,6 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchResponse[DatasetResponse]: ...
 
     @overload
@@ -819,8 +739,6 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchResponse[DatasetResponseV2]: ...
 
     def resolve(
@@ -833,8 +751,6 @@ class DatasetClient(_SyncBase):
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> (
         DatasetSearchResponse[DatasetResponse]
         | DatasetSearchResponse[DatasetResponseV2]
@@ -858,9 +774,7 @@ class DatasetClient(_SyncBase):
         identical for the whole walk, or use `iter_resolve()`, which manages
         the cursor for you.
 
-        Each record carries the instances the URI matched through, unless
-        `instance` says otherwise; `shape=DatasetShape.v2` returns
-        `DatasetResponseV2`.
+        `shape=DatasetShape.v2` returns `DatasetResponseV2`.
 
         A deployment predating this route answers `NotFoundError: Dataset
         'resolve' not found` — the path falls through to the by-id route.
@@ -869,11 +783,7 @@ class DatasetClient(_SyncBase):
         params = _build_resolve_params(
             uri, scope, storage_platform, only_latest, cursor, limit
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=False
-            )
-        )
+        params.update(_shape_params(shape))
         response = self._get(f"{_PREFIX}/resolve", params=params)
         return _resolve_page_model(DatasetShape(shape)).model_validate(response.json())
 
@@ -887,8 +797,6 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> Iterator[DatasetResponse]: ...
 
     @overload
@@ -901,8 +809,6 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> Iterator[DatasetResponseV2]: ...
 
     def iter_resolve(
@@ -914,8 +820,6 @@ class DatasetClient(_SyncBase):
         only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> Iterator[DatasetResponse | DatasetResponseV2]:
         """Walk every dataset the URI resolves to, following cursors until exhausted."""
         cursor: str | None = None
@@ -928,8 +832,6 @@ class DatasetClient(_SyncBase):
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
-                instance=instance,
-                root_uri=root_uri,
             )
             yield from page.results
             following = _next_cursor(page.next_cursor, cursor, len(page.results))
@@ -1080,9 +982,6 @@ class DatasetClient(_SyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetWithRelationsResponse: ...
 
     @overload
@@ -1094,9 +993,6 @@ class DatasetClient(_SyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetWithRelationsResponseV2: ...
 
     def get(
@@ -1107,20 +1003,14 @@ class DatasetClient(_SyncBase):
         include_lineage: bool = False,
         include_collections: bool = False,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> DatasetWithRelationsResponse | DatasetWithRelationsResponseV2:
         """Fetch one dataset.
 
         `shape=DatasetShape.v2` returns `DatasetWithRelationsResponseV2`,
-        which drops the flat `locations`. `instance` picks which copies the
-        record carries; `storage_platform` and `root_uri` need
-        `instance=InstanceView.filter`.
+        which groups every live location under `instances` instead of the
+        flat `locations`.
         """
-        params = _build_view_params(
-            shape, instance, root_uri, storage_platform, send_platform=True
-        )
+        params = _shape_params(shape)
         dataset_id = ref if isinstance(ref, str) else self._resolve(ref)
         if not exclude_tombstoned:
             params["exclude_tombstoned"] = False
@@ -1220,9 +1110,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]: ...
 
     @overload
@@ -1244,9 +1131,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]: ...
 
     async def list(
@@ -1267,9 +1151,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = 100,
         include_total: bool = True,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> (
         CursorPaginatedResponse[DatasetWithRelationsResponse]
         | CursorPaginatedResponse[DatasetWithRelationsResponseV2]
@@ -1288,9 +1169,8 @@ class AsyncDatasetClient(_AsyncBase):
         `total` as None on the response.
 
         `shape=DatasetShape.v2` returns `DatasetWithRelationsResponseV2`,
-        which drops the flat `locations`. `instance` picks which copies each
-        record carries; `storage_platform` and `root_uri` narrow them and
-        need `instance=InstanceView.filter` — they do not filter datasets.
+        which groups every live location under `instances` instead of the
+        flat `locations`.
         """
         params = _build_list_params(
             canonical_id,
@@ -1308,11 +1188,7 @@ class AsyncDatasetClient(_AsyncBase):
             limit,
             include_total,
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=True
-            )
-        )
+        params.update(_shape_params(shape))
         response = await self._get(f"{_PREFIX}/", params=params)
         return _list_page_model(DatasetShape(shape)).model_validate(response.json())
 
@@ -1332,9 +1208,6 @@ class AsyncDatasetClient(_AsyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> AsyncIterator[DatasetWithRelationsResponse]: ...
 
     @overload
@@ -1353,9 +1226,6 @@ class AsyncDatasetClient(_AsyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> AsyncIterator[DatasetWithRelationsResponseV2]: ...
 
     async def iter_all(
@@ -1373,9 +1243,6 @@ class AsyncDatasetClient(_AsyncBase):
         sort: DatasetListSortOption | None = None,
         limit: int = 100,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> AsyncIterator[DatasetWithRelationsResponse | DatasetWithRelationsResponseV2]:
         """Walk every matching dataset, following cursors until exhausted.
 
@@ -1402,9 +1269,6 @@ class AsyncDatasetClient(_AsyncBase):
                 limit=limit,
                 include_total=False,
                 shape=shape,
-                instance=instance,
-                storage_platform=storage_platform,
-                root_uri=root_uri,
             )
             for result in page.results:
                 yield result
@@ -1443,8 +1307,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchPage: ...
 
     @overload
@@ -1477,8 +1339,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchPageV2: ...
 
     async def search(
@@ -1510,8 +1370,6 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = 10,
         hydrate: bool = False,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> DatasetSearchPage | DatasetSearchPageV2:
         """Full-text and faceted search over the dataset index.
 
@@ -1526,10 +1384,8 @@ class AsyncDatasetClient(_AsyncBase):
         `hydrate=True` to get full `DatasetResponse` records instead (one
         extra query per page, and `limit` is capped at 100).
 
-        `shape`, `instance` and `root_uri` only shape hydrated records —
-        `DatasetResponseV2` under `shape=DatasetShape.v2`. With
-        `instance=InstanceView.filter`, `storage_platform` narrows the
-        instances as well as the matches.
+        `shape` only affects hydrated records: `DatasetResponseV2` under
+        `shape=DatasetShape.v2`.
         """
         params = _build_search_params(
             q,
@@ -1558,11 +1414,7 @@ class AsyncDatasetClient(_AsyncBase):
             limit,
             hydrate,
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=False
-            )
-        )
+        params.update(_shape_params(shape))
         response = await self._get(f"{_PREFIX}/search/", params=params)
         return _validate_search_page(response.json(), hydrate, DatasetShape(shape))
 
@@ -1616,8 +1468,6 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchResponse[DatasetResponse]: ...
 
     @overload
@@ -1631,8 +1481,6 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetSearchResponse[DatasetResponseV2]: ...
 
     async def resolve(
@@ -1645,8 +1493,6 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> (
         DatasetSearchResponse[DatasetResponse]
         | DatasetSearchResponse[DatasetResponseV2]
@@ -1670,9 +1516,7 @@ class AsyncDatasetClient(_AsyncBase):
         identical for the whole walk, or use `iter_resolve()`, which manages
         the cursor for you.
 
-        Each record carries the instances the URI matched through, unless
-        `instance` says otherwise; `shape=DatasetShape.v2` returns
-        `DatasetResponseV2`.
+        `shape=DatasetShape.v2` returns `DatasetResponseV2`.
 
         A deployment predating this route answers `NotFoundError: Dataset
         'resolve' not found` — the path falls through to the by-id route.
@@ -1681,11 +1525,7 @@ class AsyncDatasetClient(_AsyncBase):
         params = _build_resolve_params(
             uri, scope, storage_platform, only_latest, cursor, limit
         )
-        params.update(
-            _build_view_params(
-                shape, instance, root_uri, storage_platform, send_platform=False
-            )
-        )
+        params.update(_shape_params(shape))
         response = await self._get(f"{_PREFIX}/resolve", params=params)
         return _resolve_page_model(DatasetShape(shape)).model_validate(response.json())
 
@@ -1699,8 +1539,6 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> AsyncIterator[DatasetResponse]: ...
 
     @overload
@@ -1713,8 +1551,6 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        root_uri: str | None = ...,
     ) -> AsyncIterator[DatasetResponseV2]: ...
 
     async def iter_resolve(
@@ -1726,8 +1562,6 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        root_uri: str | None = None,
     ) -> AsyncIterator[DatasetResponse | DatasetResponseV2]:
         """Walk every dataset the URI resolves to, following cursors until exhausted."""
         cursor: str | None = None
@@ -1740,8 +1574,6 @@ class AsyncDatasetClient(_AsyncBase):
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
-                instance=instance,
-                root_uri=root_uri,
             )
             for result in page.results:
                 yield result
@@ -1895,9 +1727,6 @@ class AsyncDatasetClient(_AsyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetWithRelationsResponse: ...
 
     @overload
@@ -1909,9 +1738,6 @@ class AsyncDatasetClient(_AsyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v2],
-        instance: InstanceView | None = ...,
-        storage_platform: StoragePlatform | None = ...,
-        root_uri: str | None = ...,
     ) -> DatasetWithRelationsResponseV2: ...
 
     async def get(
@@ -1922,20 +1748,14 @@ class AsyncDatasetClient(_AsyncBase):
         include_lineage: bool = False,
         include_collections: bool = False,
         shape: DatasetShape = DatasetShape.v1,
-        instance: InstanceView | None = None,
-        storage_platform: StoragePlatform | None = None,
-        root_uri: str | None = None,
     ) -> DatasetWithRelationsResponse | DatasetWithRelationsResponseV2:
         """Fetch one dataset.
 
         `shape=DatasetShape.v2` returns `DatasetWithRelationsResponseV2`,
-        which drops the flat `locations`. `instance` picks which copies the
-        record carries; `storage_platform` and `root_uri` need
-        `instance=InstanceView.filter`.
+        which groups every live location under `instances` instead of the
+        flat `locations`.
         """
-        params = _build_view_params(
-            shape, instance, root_uri, storage_platform, send_platform=True
-        )
+        params = _shape_params(shape)
         dataset_id = ref if isinstance(ref, str) else await self._resolve(ref)
         if not exclude_tombstoned:
             params["exclude_tombstoned"] = False

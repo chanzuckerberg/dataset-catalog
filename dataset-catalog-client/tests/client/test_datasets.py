@@ -51,7 +51,7 @@ from catalog_client.models.instance import (
     DatasetInstanceUpdate,
     DatasetInstanceWithLocationsResponse,
     InstanceMetadata,
-    InstanceView,
+    LocationAccess,
 )
 from catalog_client.models.metadata import ObservationUnit
 from catalog_client.models.pagination import (
@@ -921,17 +921,17 @@ def test_copy_entry_is_a_data_asset_without_the_glob_fields():
 @pytest.mark.parametrize(
     ("method", "record_status", "sent"),
     [
-        ("create", RecordStatus.draft, "draft"),
+        ("create", RecordStatus.prelim, "prelim"),
         ("update", RecordStatus.active, "active"),
         ("update", None, "absent"),
     ],
-    ids=["create-draft", "promote", "update-omitted"],
+    ids=["create-prelim", "promote", "update-omitted"],
 )
 def test_record_status_reaches_the_wire_only_when_set(
     httpx_mock: HTTPXMock, method: str, record_status: RecordStatus | None, sent: str
 ):
-    """An omitted status must not be sent on update, so a client edit never publishes a draft."""
-    httpx_mock.add_response(json={**DATASET_RESPONSE, "record_status": "draft"})
+    """An omitted status must not be sent on update, so a client edit never publishes a prelim record."""
+    httpx_mock.add_response(json={**DATASET_RESPONSE, "record_status": "prelim"})
     request = (
         _minimal_create()
         if record_status is None
@@ -946,21 +946,21 @@ def test_record_status_reaches_the_wire_only_when_set(
     assert body.get("record_status", "absent") == sent
 
 
-def test_copy_of_a_draft_is_a_typed_copy_error(httpx_mock: HTTPXMock):
+def test_copy_of_a_prelim_dataset_is_a_typed_copy_error(httpx_mock: HTTPXMock):
     httpx_mock.add_response(
         url=COPY_URL,
         status_code=409,
         json={
             "detail": {
-                "code": "SOURCE_IS_DRAFT",
-                "message": "is a draft, so it cannot be copied",
+                "code": "SOURCE_IS_PRELIM",
+                "message": "is prelim, so it cannot be copied",
                 "retryable": False,
             }
         },
     )
     with pytest.raises(CopyError) as excinfo:
         _sync_client().copy("uuid-1", COPY_REQUEST, copy_type=CopyType.fork)
-    assert excinfo.value.code is CopyErrorCode.SOURCE_IS_DRAFT
+    assert excinfo.value.code is CopyErrorCode.SOURCE_IS_PRELIM
     assert excinfo.value.retryable is False
 
 
@@ -990,11 +990,7 @@ ASSET = {
     "relative_path": "a.h5ad",
 }
 INSTANCE_WITH_LOCATIONS = {**INSTANCE, "locations": [ASSET]}
-DATASET_V1_WITH_INSTANCES = {
-    **DATASET_RESPONSE,
-    "locations": [ASSET],
-    "instances": [INSTANCE_WITH_LOCATIONS],
-}
+DATASET_V1 = {**DATASET_RESPONSE, "locations": [ASSET]}
 DATASET_V2 = {
     **{k: v for k, v in DATASET_RESPONSE.items() if k != "locations"},
     "instances": [INSTANCE_WITH_LOCATIONS],
@@ -1026,60 +1022,38 @@ def _dataset_request() -> DatasetRequest:
     )
 
 
-def test_get_default_sends_no_shape_or_instance_params(httpx_mock: HTTPXMock):
-    httpx_mock.add_response(
-        url=f"{BASE}datasets/uuid-1", json=DATASET_V1_WITH_INSTANCES
-    )
+def test_get_default_sends_no_shape_param(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(url=f"{BASE}datasets/uuid-1", json=DATASET_V1)
     result = _sync_client().get("uuid-1")
     assert isinstance(result, DatasetWithRelationsResponse)
     assert result.locations[0].instance_id == "inst-1"
-    assert result.instances[0].locations[0].relative_path == "a.h5ad"
+    assert not hasattr(result, "instances")
+    assert result.location_access is LocationAccess.visible
+
+
+def test_prelim_dataset_reports_why_its_locations_are_hidden(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        json={
+            **DATASET_RESPONSE,
+            "record_status": "prelim",
+            "location_access": "hidden",
+            "locations": [],
+        }
+    )
+    result = _sync_client().get("uuid-1")
+    assert result.record_status is RecordStatus.prelim
+    assert result.location_access is LocationAccess.hidden
 
 
 def test_get_shape_v2_parses_instances_without_flat_locations(
     httpx_mock: HTTPXMock,
 ):
     httpx_mock.add_response(json=DATASET_V2)
-    result = _sync_client().get(
-        "uuid-1", shape=DatasetShape.v2, instance=InstanceView.all
-    )
+    result = _sync_client().get("uuid-1", shape=DatasetShape.v2)
     assert isinstance(result, DatasetWithRelationsResponseV2)
     assert not hasattr(result, "locations")
     assert result.instances[0].is_primary is True
-    params = httpx_mock.get_request().url.params
-    assert params["shape"] == "v2"
-    assert params["instance"] == "all"
-
-
-def test_get_instance_filter_sends_platform_and_root(httpx_mock: HTTPXMock):
-    httpx_mock.add_response(json=DATASET_V1_WITH_INSTANCES)
-    _sync_client().get(
-        "uuid-1",
-        instance=InstanceView.filter,
-        storage_platform=StoragePlatform.s3,
-        root_uri="s3://bkt/",
-    )
-    params = httpx_mock.get_request().url.params
-    assert params["instance"] == "filter"
-    assert params["storage_platform"] == "s3"
-    assert params["root_uri"] == "s3://bkt/"
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"instance": InstanceView.filter},
-        {"root_uri": "s3://bkt/"},
-        {"storage_platform": StoragePlatform.s3},
-        {"instance": InstanceView.all, "root_uri": "s3://bkt/"},
-    ],
-)
-def test_get_and_list_reject_misused_instance_filters(kwargs):
-    """Each of these is a 422 server-side; none should cost a round trip."""
-    with pytest.raises(CatalogUsageError):
-        _sync_client().get("uuid-1", **kwargs)
-    with pytest.raises(CatalogUsageError):
-        _sync_client().list(**kwargs)
+    assert dict(httpx_mock.get_request().url.params) == {"shape": "v2"}
 
 
 def test_list_shape_v2_parses_v2_records(httpx_mock: HTTPXMock):
@@ -1106,31 +1080,11 @@ def test_search_hydrated_shape_v2_parses_v2_records(httpx_mock: HTTPXMock):
     assert isinstance(page.results[0], DatasetResponseV2)
 
 
-def test_search_instance_filter_is_satisfied_by_the_platform_filter(
-    httpx_mock: HTTPXMock,
-):
-    """On search, storage_platform is the location filter and the instance filter."""
-    httpx_mock.add_response(json={"total": 0, "limit": 10, "results": []})
-    _sync_client().search(storage_platform="s3", instance=InstanceView.filter)
-    params = httpx_mock.get_request().url.params
-    assert params.get_list("storage_platform") == ["s3"]
-    assert params["instance"] == "filter"
-
-
-def test_search_rejects_root_uri_without_instance_filter():
-    with pytest.raises(CatalogUsageError):
-        _sync_client().search(root_uri="s3://bkt/")
-
-
 def test_resolve_shape_v2_parses_v2_records(httpx_mock: HTTPXMock):
     httpx_mock.add_response(json={"total": 1, "limit": 50, "results": [DATASET_V2]})
-    page = _sync_client().resolve(
-        "s3://bkt/ds/a.h5ad", shape=DatasetShape.v2, instance=InstanceView.all
-    )
+    page = _sync_client().resolve("s3://bkt/ds/a.h5ad", shape=DatasetShape.v2)
     assert isinstance(page.results[0], DatasetResponseV2)
-    params = httpx_mock.get_request().url.params
-    assert params["shape"] == "v2"
-    assert params["instance"] == "all"
+    assert httpx_mock.get_request().url.params["shape"] == "v2"
 
 
 def test_create_and_update_shape_v2_return_v2(httpx_mock: HTTPXMock):
@@ -1170,6 +1124,18 @@ def test_list_instances_sends_filters(httpx_mock: HTTPXMock):
         "is_primary": "false",
         "include_tombstoned": "true",
     }
+    assert result.location_access is LocationAccess.visible
+
+
+def test_list_instances_of_someone_elses_prelim_dataset_is_hidden(
+    httpx_mock: HTTPXMock,
+):
+    httpx_mock.add_response(
+        json={"dataset_id": "uuid-1", "results": [], "location_access": "hidden"}
+    )
+    result = _sync_client().list_instances("uuid-1")
+    assert result.results == []
+    assert result.location_access is LocationAccess.hidden
 
 
 def test_get_instance(httpx_mock: HTTPXMock):

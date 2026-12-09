@@ -17,6 +17,7 @@ from catalog_client.models.governance import (
 from catalog_client.models.instance import (
     DatasetInstanceWithLocationsResponse,
     InstanceMetadata,
+    LocationAccess,
 )
 from catalog_client.models.metadata import DatasetMetadata
 from catalog_client.models.quality import DataQualityChecks
@@ -61,19 +62,19 @@ class AuditLogOrder(str, enum.Enum):
 class RecordStatus(str, enum.Enum):
     """Lifecycle state of a dataset record, set by the catalog."""
 
-    draft = "draft"
+    prelim = "prelim"
     active = "active"
     tombstoned = "tombstoned"
 
 
-WritableRecordStatus = Literal[RecordStatus.draft, RecordStatus.active]
+WritableRecordStatus = Literal[RecordStatus.prelim, RecordStatus.active]
 
 
 class DatasetShape(str, enum.Enum):
     """Which dataset body a read returns.
 
-    `v1` carries the selected instances' assets in a flat `locations` list
-    as well as under `instances`; `v2` drops `locations`.
+    `v1` carries the selected instances' assets in a flat `locations` list;
+    `v2` carries the same rows grouped under `instances` instead.
     """
 
     v1 = "v1"
@@ -184,7 +185,7 @@ class DatasetRequest(_DatasetBase):
     )
     record_status: WritableRecordStatus | None = Field(
         default=None,
-        description="draft or active. A draft dataset is listed and searchable, but the catalog hides its locations until the draft is promoted to active. If this param is omitted, we default to active. Use delete() to tombstone.",
+        description="prelim or active. A prelim dataset is listed and searchable, but its locations come back empty to everyone but its registrant until it is set to active, and it cannot be public. Omitted on registration it defaults to active; omitted on an update the record keeps its status. Use delete() to tombstone.",
     )
 
     @field_validator("cross_db_references", mode="before")
@@ -224,7 +225,7 @@ class _DatasetResponseBase(_DatasetBase):
     tombstoned: bool = Field(description="Whether the dataset has been soft-deleted")
     record_status: RecordStatus | None = Field(
         default=None,
-        description="Lifecycle state (draft, active or tombstoned), or None when the deployment did not report one",
+        description="Lifecycle state (prelim, active or tombstoned), or None when the deployment did not report one",
     )
     created_at: datetime.datetime = Field(
         description="Timestamp when the dataset was first created"
@@ -235,9 +236,9 @@ class _DatasetResponseBase(_DatasetBase):
     record_version: int = Field(
         description="Internal version number for tracking changes to the record"
     )
-    instances: list[DatasetInstanceWithLocationsResponse] = Field(
-        default_factory=list,
-        description="The copies the instance view selected (default: the primary), primary first, each with its locations",
+    location_access: LocationAccess = Field(
+        default=LocationAccess.visible,
+        description="Whether locations are shown: visible (not prelim), registrant (prelim, shown because you registered it) or hidden (prelim; ask its data_steward)",
     )
 
     @field_validator("cross_db_references", mode="before")
@@ -260,6 +261,11 @@ class DatasetResponse(_DatasetResponseBase):
 
 class DatasetResponseV2(_DatasetResponseBase):
     """A dataset in the `shape=v2` body: assets live only under `instances`."""
+
+    instances: list[DatasetInstanceWithLocationsResponse] = Field(
+        default_factory=list,
+        description="The copies the instance view selected (default: the primary), primary first, each with its locations",
+    )
 
 
 class _DatasetRelations(BaseModel):

@@ -56,7 +56,7 @@ from catalog_client.models.instance import (
     DatasetInstanceUpdate,
     DatasetInstanceWithLocationsResponse,
     InstanceMetadata,
-    InstanceView,
+    LocationAccess,
 )
 from catalog_client.models.lineage import (
     LineageEdgeRequest,
@@ -124,7 +124,6 @@ __all__ = [
     "DatasetType",
     "DatasetWithRelationsResponse",
     "InstanceMetadata",
-    "InstanceView",
     "DatasetInstanceWithLocationsResponse",
     "DatasetInstanceUpdate",
     "DatasetInstanceResponse",
@@ -141,6 +140,7 @@ __all__ = [
     "LineageEdgeRequest",
     "LineageEdgeResponse",
     "LineageType",
+    "LocationAccess",
     "LocationScope",
     "ObservationUnit",
     "OntologyEntry",

@@ -13,17 +13,12 @@ from catalog_client.models.asset import (
 )
 
 
-class InstanceView(str, enum.Enum):
-    """Which of a dataset's instances a dataset body carries.
+class LocationAccess(str, enum.Enum):
+    """Whether a response carries a dataset's locations, and why."""
 
-    `default` is the primary, or on search/resolve the instances a location
-    filter matched through. `filter` needs `storage_platform`, `root_uri`,
-    or both.
-    """
-
-    default = "default"
-    all = "all"
-    filter = "filter"
+    visible = "visible"
+    registrant = "registrant"
+    hidden = "hidden"
 
 
 class InstanceMetadata(BaseModel):
@@ -85,6 +80,10 @@ class DatasetInstanceListResponse(BaseModel):
     dataset_id: str = Field(description="ID of the dataset")
     results: list[DatasetInstanceWithLocationsResponse] = Field(
         description="The dataset's instances, primary first"
+    )
+    location_access: LocationAccess = Field(
+        default=LocationAccess.visible,
+        description="As on the dataset: `hidden` means it is prelim and you did not register it, so `results` is empty",
     )
 
 

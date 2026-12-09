@@ -71,12 +71,16 @@ class RegistrationBuilder:
         self._request.is_latest = value
         return self
 
-    def as_draft(self, value: bool = True) -> RegistrationBuilder:
-        """Register as a draft, whose locations stay hidden until it is set to active."""
+    def as_prelim(self, value: bool = True) -> RegistrationBuilder:
+        """Register as prelim, whose locations stay hidden until it is set to active."""
         self._request.record_status = (
-            RecordStatus.draft if value else RecordStatus.active
+            RecordStatus.prelim if value else RecordStatus.active
         )
         return self
+
+    def as_draft(self, value: bool = True) -> RegistrationBuilder:
+        """Alias of `as_prelim()`; the catalog renamed draft to prelim."""
+        return self.as_prelim(value)
 
     def of_type(self, dataset_type: DatasetType) -> RegistrationBuilder:
         self._request.dataset_type = dataset_type
