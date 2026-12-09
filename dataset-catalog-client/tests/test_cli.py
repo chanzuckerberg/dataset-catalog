@@ -594,18 +594,23 @@ def test_instances_table_prints_each_copy_then_its_full_locations(
 ):
     httpx_mock.add_response(
         url=re.compile(rf"{API}/datasets/uuid-1/instances.*"),
-        json={"dataset_id": "uuid-1", "results": [INSTANCE, MIRROR]},
+        json={
+            "dataset_id": "uuid-1",
+            "results": [INSTANCE, {**MIRROR, "tombstoned": True}],
+        },
     )
     main(["instances", "uuid-1", "-o", "table"])
     out = capsys.readouterr().out
     assert LONG_URI in out
     assert "…" not in out
     order = [
-        out.index("ID        inst-1"),
+        out.index("ID          inst-1"),
         out.index("ROOT_URI"),
+        out.index("TOMBSTONED  False"),
         out.index("LOCATION_URI"),
         out.index(LONG_URI),
-        out.index("ID        inst-2"),
+        out.index("ID          inst-2"),
+        out.index("TOMBSTONED  True"),
         out.index("(no results)"),
     ]
     assert order == sorted(order)

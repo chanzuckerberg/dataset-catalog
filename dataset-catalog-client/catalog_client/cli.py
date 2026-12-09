@@ -407,6 +407,7 @@ def _print_instance(instance: dict) -> None:
             ("storage_platform", "PLATFORM"),
             ("root_uri", "ROOT_URI"),
             ("is_primary", "PRIMARY"),
+            ("tombstoned", "TOMBSTONED"),
         ],
     )
     # Untruncated: a shortened location URI cannot be copied and reused.

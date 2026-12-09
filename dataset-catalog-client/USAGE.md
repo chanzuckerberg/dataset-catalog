@@ -122,7 +122,7 @@ Useful flags:
 - `--since` / `--until` (`history`) — ISO 8601 timestamps bounding the audit window; `--skip`/`--limit` page it (this route pages by `skip`, not `offset`).
 - `--order` (`history`) — `asc` (the server default) or `desc`.
 - `--entry-type` (`collections entries`) — `dataset` or `collection`.
-- `--primary` / `--mirrors`, `--storage-platform` (`instances`) — narrow the listing; not valid with an `INSTANCE_ID`. The table prints each copy's ID, platform, root URI and primary flag, then its locations with complete, untruncated URIs.
+- `--primary` / `--mirrors`, `--storage-platform` (`instances`) — narrow the listing; not valid with an `INSTANCE_ID`. The table prints each copy's ID, platform, root URI, primary flag and whether it is tombstoned, then its locations with complete, untruncated URIs.
 - `--type` (`lineage`) — restrict the walk to one edge type (`version_of`, `transformed_from`, `copy_of`).
 
 Example `facets` output (`-o json`):
