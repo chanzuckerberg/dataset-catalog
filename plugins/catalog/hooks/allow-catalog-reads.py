@@ -3,7 +3,7 @@
 
 Enabled with the `catalog` plugin. Emits an "allow" decision only for
 unambiguous catalog GET/read commands (the bundled `check_auth.py`,
-`check_env.py`, and `validate_record.py`, the `catalog` CLI reads including
+`check_env.py`, `validate_record.py` and `search_catalog.py`, the `catalog` CLI reads including
 `catalog checksum`, and the stdlib `urllib` REST GETs
 that send the token as the `X-catalog-api-token` header to a catalog host). For
 everything else — including registration scripts, any HTTP mutation, and any
@@ -70,7 +70,9 @@ reads = (
     or re.search(r"\bcatalog\s+collections\s+(list|get|entries|parents)\b", cmd)
     or re.search(r"\bcatalog\s+--version\b", cmd)
     # bundled read-only scripts, anchored to the scripts/ dir (not a bare filename).
-    or re.search(r"scripts/(check_auth|check_env|validate_record)\.py\b", cmd)
+    or re.search(
+        r"scripts/(check_auth|check_env|validate_record|search_catalog)\.py\b", cmd
+    )
     # stdlib REST GET against the catalog. Require the sanctioned read signature:
     # the token sent as the X-catalog-api-token *header* (exfiltration puts it in
     # the URL instead), no mutation, and no URL literal to a non-catalog host.

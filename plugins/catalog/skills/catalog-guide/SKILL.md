@@ -40,6 +40,7 @@ Search the `catalog-docs` MCP, then answer in the user's terms and cite the page
 | A field's type, whether it is required, allowed values | The installed client's models (`registration-script`, Fields; authoritative) |
 | An error message | Search the docs for the **exact error text** first; then read the full message (the SDK formats HTTP errors as `HTTP <status>: <detail>`) |
 | Getting a token, write access, pipeline credentials, rotation | Docs auth pages |
+| What is in the catalog, which values a field takes, whether a path is registered | `catalog-search` (live API reads, not the docs) |
 
 Prefer reference pages over tutorials and guides when they disagree; the reference pages are
 authoritative. If the docs and the client's models disagree on a field's shape, the models win and
@@ -87,7 +88,7 @@ would be a collection." Use their data type and paths.
 
 | Goal | Next |
 |---|---|
-| Find | Search patterns in `registration-script`: run one search for something they care about and show the result |
+| Find | `catalog-search`: run one search for something they care about and show the result |
 | Register once | `/catalog:register` |
 | Automate | As register once, then the pipeline-safety rules (`registration-script`) and a pipeline credential (docs auth pages) |
 
