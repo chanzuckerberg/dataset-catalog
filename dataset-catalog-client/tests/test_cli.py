@@ -249,6 +249,8 @@ def test_search_forwards_v18_filters(httpx_mock: HTTPXMock, capsys):
             "--no-combined",
             "--uri-prefix", "s3://bucket/proj/",
             "--fields", "description,doi",
+            "--collection-id", "col-1",
+            "--shape", "v2",
         ]
     )  # fmt: skip
     params = httpx_mock.get_request().url.params
@@ -259,6 +261,8 @@ def test_search_forwards_v18_filters(httpx_mock: HTTPXMock, capsys):
     assert params["is_combined"] == "false"
     assert params["uri_prefix"] == "s3://bucket/proj/"
     assert params.get_list("fields") == ["description", "doi"]
+    assert params["collection_id"] == "col-1"
+    assert params["shape"] == "v2"
 
 
 def test_search_omits_is_combined_by_default(httpx_mock: HTTPXMock, capsys):
@@ -388,6 +392,7 @@ def test_history_forwards_filters(httpx_mock: HTTPXMock, capsys):
             "--since", "2026-01-01",
             "--skip", "5",
             "--limit", "5",
+            "--order", "desc",
         ]
     )  # fmt: skip
     params = httpx_mock.get_request().url.params
@@ -397,6 +402,7 @@ def test_history_forwards_filters(httpx_mock: HTTPXMock, capsys):
     assert "end_time" not in params
     assert params["skip"] == "5"
     assert params["limit"] == "5"
+    assert params["order"] == "desc"
     assert _output(capsys)["results"][0]["actor_name"] == "Ada"
 
 
@@ -501,16 +507,6 @@ MIRROR = {
 }
 
 
-def test_search_forwards_collection_id_and_shape(httpx_mock: HTTPXMock, capsys):
-    httpx_mock.add_response(
-        url=re.compile(rf"{API}/datasets/search/.*"), json=SEARCH_RESPONSE
-    )
-    main(["search", "--collection-id", "col-1", "--shape", "v2"])
-    params = httpx_mock.get_request().url.params
-    assert params["collection_id"] == "col-1"
-    assert params["shape"] == "v2"
-
-
 def test_resolve_forwards_only_latest(httpx_mock: HTTPXMock, capsys):
     httpx_mock.add_response(
         url=re.compile(rf"{API}/datasets/resolve.*"),
@@ -518,14 +514,6 @@ def test_resolve_forwards_only_latest(httpx_mock: HTTPXMock, capsys):
     )
     main(["resolve", "s3://bkt/x", "--only-latest"])
     assert httpx_mock.get_request().url.params["only_latest"] == "true"
-
-
-def test_history_forwards_order(httpx_mock: HTTPXMock, capsys):
-    httpx_mock.add_response(
-        url=re.compile(rf"{API}/datasets/uuid-1/history.*"), json=EMPTY_PAGE
-    )
-    main(["history", "uuid-1", "--order", "desc"])
-    assert httpx_mock.get_request().url.params["order"] == "desc"
 
 
 def test_list_no_total_and_shape(httpx_mock: HTTPXMock, capsys):
@@ -556,6 +544,13 @@ def test_collections_entries_forwards_entry_type(httpx_mock: HTTPXMock, capsys):
     )
     main(["collections", "entries", "col-1", "--entry-type", "collection"])
     assert httpx_mock.get_request().url.params["entry_type"] == "collection"
+
+
+def test_enum_option_typo_lists_the_accepted_values(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["history", "uuid-1", "--order", "newest"])
+    assert exc.value.code == EXIT_USAGE
+    assert "invalid choice: 'newest' (choose from asc, desc)" in capsys.readouterr().err
 
 
 def test_entry_type_outside_entries_is_a_usage_error():
