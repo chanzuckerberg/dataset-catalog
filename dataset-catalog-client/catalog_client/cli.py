@@ -15,6 +15,8 @@ Subcommands:
     get          fetch one full dataset record by UUID or coordinates
     resolve      find the dataset(s) registered at a file or directory URI
     list         exact-coordinate dataset listing
+    history      audit log of changes to one dataset
+    instances    the copies of a dataset's bytes, each with its locations
     lineage      walk provenance edges up/down from a dataset
     collections  browse collections and their entries
     checksum     hash a local path or S3 URI (no catalog credentials needed;
@@ -28,6 +30,9 @@ Exit codes:
 
 import argparse
 import dataclasses
+import datetime
+import enum
+import importlib.metadata
 import json
 import logging
 import os
@@ -44,13 +49,19 @@ from catalog_client.exceptions import (
     NotFoundError,
 )
 from catalog_client.models.asset import AssetType, LocationScope, StoragePlatform
+from catalog_client.models.collection import CollectionChildType
 from catalog_client.models.dataset import (
+    AuditLogEventType,
+    AuditLogOrder,
     DatasetListSortOption,
     DatasetModality,
     DatasetRef,
+    DatasetShape,
     DatasetSortOption,
+    DatasetType,
 )
 from catalog_client.models.lineage import LineageType
+from catalog_client.models.metadata import ObservationUnit
 from catalog_client.utils.checksum import Algorithm, ChecksumResult, default_algorithm
 from catalog_client.utils.checksum._parallel import owned_s3_client
 from catalog_client.utils.checksum.generate import compute_for_s3
@@ -171,6 +182,7 @@ def _dataset_summary(ds: Any) -> dict:
         "modality": getattr(ds.modality, "value", ds.modality),
         "dataset_type": getattr(ds.dataset_type, "value", ds.dataset_type),
         "is_latest": getattr(ds, "is_latest", None),
+        "record_status": getattr(ds.record_status, "value", ds.record_status),
         "last_modified_at": str(getattr(ds, "last_modified_at", None)),
     }
 
@@ -183,6 +195,12 @@ def _modality(value: str | None) -> DatasetModality | None:
     except ValueError:
         members = ", ".join(m.value for m in DatasetModality)
         _usage_error(f"invalid --modality {value!r}; expected one of: {members}")
+
+
+def _shape(value: str) -> Any:
+    # Any, not DatasetShape: the SDK overloads on Literal shapes, and the CLI
+    # only dumps or tabulates the result, so it needs no precise model type.
+    return DatasetShape(value)
 
 
 # ---------------------------------------------------------------------- search
@@ -204,11 +222,20 @@ def cmd_search(args: argparse.Namespace) -> None:
             assay=args.assay,
             disease=args.disease,
             development_stage=args.development_stage,
+            file_format=args.file_format,
+            storage_platform=args.storage_platform,
+            dataset_type=args.dataset_type,
+            observation_unit=args.observation_unit,
+            is_combined=args.combined,
+            uri_prefix=args.uri_prefix,
+            collection_id=args.collection_id,
             facets=args.facets.split(",") if args.facets else None,
+            fields=args.fields.split(",") if args.fields else None,
             sort=DatasetSortOption(sort),
             cursor=args.cursor,
             limit=args.limit,
             hydrate=args.hydrate,
+            shape=_shape(args.shape),
         )
     if args.output == "json":
         _dump(_model(response))
@@ -249,8 +276,10 @@ def cmd_get(args: argparse.Namespace) -> None:
     with _client() as client:
         dataset = client.datasets.get(
             ref,
+            exclude_tombstoned=not args.include_tombstoned,
             include_lineage=args.lineage,
             include_collections=args.collections,
+            shape=_shape(args.shape),
         )
     record = _model(dataset)
     if args.output == "json":
@@ -267,6 +296,7 @@ def cmd_get(args: argparse.Namespace) -> None:
             ("modality", "Modality"),
             ("dataset_type", "Type"),
             ("is_latest", "Latest"),
+            ("record_status", "Status"),
             ("tombstoned", "Tombstoned"),
             ("description", "Description"),
             ("doi", "DOI"),
@@ -274,7 +304,11 @@ def cmd_get(args: argparse.Namespace) -> None:
             ("last_modified_at", "Modified"),
         ],
     )
-    print(f"Locations   {len(record.get('locations') or [])}")
+    if "instances" in record:
+        count = sum(len(inst["locations"]) for inst in record["instances"])
+    else:
+        count = len(record.get("locations") or [])
+    print(f"Locations   {count}")
     print("(use -o json for the full record)")
 
 
@@ -288,8 +322,10 @@ def cmd_resolve(args: argparse.Namespace) -> None:
                 if args.storage_platform
                 else None
             ),
+            only_latest=args.only_latest,
             cursor=args.cursor,
             limit=args.limit,
+            shape=_shape(args.shape),
         )
     if args.output == "json":
         _dump(_model(response))
@@ -308,12 +344,15 @@ def cmd_list(args: argparse.Namespace) -> None:
             project=args.project,
             access_scope=args.access_scope,
             is_latest=None if args.all_versions else True,
+            exclude_tombstoned=not args.include_tombstoned,
             include_lineage=args.lineage,
             include_collections=args.collections,
             sort=DatasetListSortOption(args.sort) if args.sort else None,
             cursor=args.cursor,
             offset=args.offset,
             limit=args.limit,
+            include_total=not args.no_total,
+            shape=_shape(args.shape),
         )
     summaries = [_dataset_summary(ds) for ds in response.results]
     if args.output == "json":
@@ -323,6 +362,93 @@ def cmd_list(args: argparse.Namespace) -> None:
         _dump(out)
         return
     _print_table(summaries, _DATASET_COLUMNS)
+
+
+def cmd_history(args: argparse.Namespace) -> None:
+    with _client() as client:
+        response = client.datasets.history(
+            args.dataset_id,
+            actor=args.actor,
+            event_type=args.event_type,
+            start_time=args.since,
+            end_time=args.until,
+            skip=args.skip,
+            limit=args.limit,
+            order=args.order,
+        )
+    if args.output == "json":
+        _dump(_model(response))
+        return
+    _print_table(
+        [_model(entry) for entry in response.results],
+        [
+            ("timestamp", "TIMESTAMP"),
+            ("event_type", "EVENT"),
+            ("actor_name", "ACTOR"),
+            ("actor_team", "TEAM"),
+            ("id", "ID"),
+        ],
+    )
+
+
+_LOCATION_COLUMNS = [
+    ("id", "ID"),
+    ("location_uri", "LOCATION_URI"),
+    ("asset_type", "TYPE"),
+    ("size_bytes", "SIZE"),
+]
+
+
+def _print_instance(instance: dict) -> None:
+    _print_kv(
+        instance,
+        [
+            ("id", "ID"),
+            ("storage_platform", "PLATFORM"),
+            ("root_uri", "ROOT_URI"),
+            ("is_primary", "PRIMARY"),
+            ("tombstoned", "TOMBSTONED"),
+        ],
+    )
+    # Untruncated: a shortened location URI cannot be copied and reused.
+    _print_table(instance["locations"], _LOCATION_COLUMNS, cell_width=None)
+
+
+def cmd_instances(args: argparse.Namespace) -> None:
+    with _client() as client:
+        if args.instance_id:
+            payload = _model(
+                client.datasets.get_instance(args.dataset_id, args.instance_id)
+            )
+            instances = [payload]
+        else:
+            payload = _model(
+                client.datasets.list_instances(
+                    args.dataset_id,
+                    storage_platform=args.storage_platform,
+                    is_primary=args.is_primary,
+                    include_tombstoned=args.include_tombstoned,
+                )
+            )
+            instances = payload["results"]
+    if args.output == "json":
+        _dump(payload)
+        return
+    if not instances:
+        print("(no results)")
+    for index, instance in enumerate(instances):
+        if index:
+            print()
+        _print_instance(instance)
+
+
+def _timestamp(value: str) -> datetime.datetime:
+    try:
+        return datetime.datetime.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"invalid ISO 8601 timestamp: {value!r}"
+        ) from None
 
 
 # --------------------------------------------------------------------- lineage
@@ -438,7 +564,10 @@ def cmd_collections(args: argparse.Namespace) -> None:
                 )
         elif args.action == "entries":
             entries = client.collections.list_entries(
-                args.id, offset=args.offset, limit=args.limit
+                args.id,
+                offset=args.offset,
+                limit=args.limit,
+                entry_type=args.entry_type,
             )
             rows = [
                 {
@@ -676,10 +805,48 @@ def _add_cursor_paging(
         )
 
 
+def _add_shape(parser: argparse.ArgumentParser, applies_with: str = "") -> None:
+    parser.add_argument(
+        "--shape",
+        choices=[shape.value for shape in DatasetShape],
+        default=DatasetShape.v1.value,
+        help=f"{applies_with}v2 groups locations under instances, one per copy "
+        "(default: v1)",
+    )
+
+
+def _add_enum_option(
+    parser: argparse.ArgumentParser, flag: str, enum_cls: type[enum.Enum], **kwargs
+) -> None:
+    """Add ``flag`` parsed straight to an ``enum_cls`` member, so callers pass it as is.
+
+    A custom converter rather than ``type=enum_cls``: that would report a typo as
+    "invalid <Enum> value" without listing the accepted values.
+    """
+    values = [member.value for member in enum_cls]
+
+    def convert(text: str) -> enum.Enum:
+        try:
+            return enum_cls(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"invalid choice: {text!r} (choose from {', '.join(values)})"
+            ) from None
+
+    parser.add_argument(
+        flag, type=convert, metavar="{" + ",".join(values) + "}", **kwargs
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="catalog",
         description="Query the Scientific Dataset Catalog (read-only).",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {importlib.metadata.version('catalog-client')}",
     )
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
@@ -704,7 +871,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--access-scope")
     p.add_argument("--modality")
+    p.add_argument("--file-format")
+    p.add_argument(
+        "--storage-platform", choices=[platform.value for platform in StoragePlatform]
+    )
+    _add_enum_option(p, "--dataset-type", DatasetType)
+    _add_enum_option(p, "--observation-unit", ObservationUnit)
+    p.add_argument(
+        "--combined",
+        action=argparse.BooleanOptionalAction,
+        help="only combined datasets (--no-combined: only uncombined); default: both",
+    )
+    p.add_argument(
+        "--uri-prefix", help="only datasets with a location under this URI prefix"
+    )
+    p.add_argument("--collection-id", help="only datasets in this collection")
     p.add_argument("--facets", help="comma-separated facet fields to count")
+    p.add_argument("--fields", help="comma-separated dataset fields to add to each hit")
     p.add_argument(
         "--sort",
         choices=[option.value for option in DatasetSortOption],
@@ -716,6 +899,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="return full records instead of lightweight hits (caps --limit at 100)",
     )
+    _add_shape(p, "with --hydrate: ")
     _add_cursor_paging(p, limit=10, offset=False)
     p.set_defaults(func=cmd_search)
 
@@ -741,6 +925,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project")
     p.add_argument("--lineage", action="store_true", help="embed lineage edges")
     p.add_argument("--collections", action="store_true", help="embed collections")
+    p.add_argument(
+        "--include-tombstoned",
+        action="store_true",
+        help="return the record even if it has been deleted",
+    )
+    _add_shape(p)
     p.set_defaults(func=cmd_get)
 
     p = sub.add_parser(
@@ -767,6 +957,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="required to disambiguate a bare POSIX path: every HPC cluster "
         "mounts its own /hpc/projects/x",
     )
+    p.add_argument(
+        "--only-latest",
+        action="store_true",
+        help="only is_latest datasets; a URI only an older version was "
+        "registered at then resolves to nothing",
+    )
+    _add_shape(p)
     _add_cursor_paging(p, limit=50, offset=False)
     p.set_defaults(func=cmd_resolve)
 
@@ -783,6 +980,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--collections", action="store_true")
     p.add_argument("--full", action="store_true", help="full records, not summaries")
     p.add_argument(
+        "--include-tombstoned",
+        action="store_true",
+        help="also list deleted records",
+    )
+    p.add_argument(
         "--sort",
         choices=[option.value for option in DatasetListSortOption],
         help=(
@@ -791,8 +993,62 @@ def build_parser() -> argparse.ArgumentParser:
             "mid-walk can be skipped or repeated"
         ),
     )
+    p.add_argument(
+        "--no-total",
+        action="store_true",
+        help="skip the count query; total comes back null",
+    )
+    _add_shape(p, "with --full: ")
     _add_cursor_paging(p, limit=100, offset=True)
     p.set_defaults(func=cmd_list)
+
+    p = sub.add_parser(
+        "history", parents=[common], help="audit log of changes to one dataset"
+    )
+    p.add_argument("dataset_id", help="dataset UUID")
+    p.add_argument("--actor", help="only events by this token ID")
+    _add_enum_option(p, "--event-type", AuditLogEventType)
+    p.add_argument(
+        "--since", type=_timestamp, help="ISO 8601 start time, e.g. 2026-01-01"
+    )
+    p.add_argument("--until", type=_timestamp, help="ISO 8601 end time")
+    p.add_argument("--limit", type=int, default=10)
+    p.add_argument("--skip", type=int, default=0, help="skip N entries")
+    _add_enum_option(
+        p,
+        "--order",
+        AuditLogOrder,
+        help="timestamp order (default: server's, oldest first)",
+    )
+    p.set_defaults(func=cmd_history)
+
+    p = sub.add_parser(
+        "instances",
+        parents=[common],
+        help="the copies of a dataset's bytes, each with its locations",
+    )
+    p.add_argument("dataset_id", help="dataset UUID")
+    p.add_argument("instance_id", nargs="?", help="one instance; omit to list all")
+    _add_enum_option(p, "--storage-platform", StoragePlatform)
+    primary = p.add_mutually_exclusive_group()
+    primary.add_argument(
+        "--primary",
+        dest="is_primary",
+        action="store_const",
+        const=True,
+        help="only the primary copy",
+    )
+    primary.add_argument(
+        "--mirrors",
+        dest="is_primary",
+        action="store_const",
+        const=False,
+        help="only mirror copies",
+    )
+    p.add_argument(
+        "--include-tombstoned", action="store_true", help="also list deleted copies"
+    )
+    p.set_defaults(func=cmd_instances)
 
     p = sub.add_parser(
         "lineage", parents=[common], help="walk provenance edges from a dataset"
@@ -813,6 +1069,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", nargs="?", help="collection UUID (get/entries/parents)")
     p.add_argument("--canonical-id")
     p.add_argument("--version")
+    _add_enum_option(
+        p,
+        "--entry-type",
+        CollectionChildType,
+        help="entries only: just datasets or just child collections",
+    )
     _add_paging(p, limit=100)
     p.set_defaults(func=cmd_collections)
 
@@ -889,6 +1151,18 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.command == "collections" and args.action != "list" and not args.id:
         parser.error(f"collections {args.action} requires a collection id")
+    if args.command == "collections" and args.entry_type and args.action != "entries":
+        parser.error("--entry-type applies only to collections entries")
+    if (
+        args.command == "instances"
+        and args.instance_id
+        and (
+            args.storage_platform
+            or args.is_primary is not None
+            or args.include_tombstoned
+        )
+    ):
+        parser.error("listing filters don't apply with an INSTANCE_ID; drop one")
     if args.output is None:
         args.output = "table" if sys.stdout.isatty() else "json"
     try:
