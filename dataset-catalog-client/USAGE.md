@@ -597,7 +597,8 @@ never moves bytes. `copy_type` is required and never inferred:
   (a mismatch is `IDENTITY_MISMATCH`), and the response carries `instance_id`. See
   [Dataset instances](#dataset-instances-and-shapev2).
 
-Deployments that predate mirror support refuse it with a `501` whose `CopyError.code` is the raw string `"COPY_TYPE_NOT_ENABLED"`, since that code is no longer a `CopyErrorCode` member.
+Deployments that predate mirror support refuse it with a `501`; `CopyError.code` is the
+plain string `"COPY_TYPE_NOT_ENABLED"`.
 
 ```python
 from catalog_client import (

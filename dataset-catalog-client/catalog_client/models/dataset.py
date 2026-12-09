@@ -73,7 +73,7 @@ WritableRecordStatus = Literal[RecordStatus.prelim, RecordStatus.active]
 class DatasetShape(str, enum.Enum):
     """Which dataset body a read returns.
 
-    `v1` carries the selected instances' assets in a flat `locations` list;
+    `v1` carries every live instance's assets in a flat `locations` list;
     `v2` carries the same rows grouped under `instances` instead.
     """
 
@@ -255,7 +255,7 @@ class DatasetResponse(_DatasetResponseBase):
 
     locations: list[DataAssetResponse] = Field(
         default_factory=list,
-        description="Assets of the selected instances, flattened",
+        description="Assets of every live instance, flattened",
     )
 
 
@@ -264,7 +264,7 @@ class DatasetResponseV2(_DatasetResponseBase):
 
     instances: list[DatasetInstanceWithLocationsResponse] = Field(
         default_factory=list,
-        description="The copies the instance view selected (default: the primary), primary first, each with its locations",
+        description="Every live copy of the dataset, primary first, each with its locations",
     )
 
 
