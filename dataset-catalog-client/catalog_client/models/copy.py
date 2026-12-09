@@ -3,9 +3,10 @@
 import datetime
 import enum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from catalog_client.models.asset import StoragePlatform, _DataAssetBase
+from catalog_client.models.instance import InstanceMetadata
 
 
 class CopyType(str, enum.Enum):
@@ -18,12 +19,12 @@ class CopyType(str, enum.Enum):
 class CopyErrorCode(str, enum.Enum):
     """Why a copy was refused. Only LINEAGE_WRITE_FAILED is worth retrying."""
 
-    COPY_TYPE_NOT_ENABLED = "COPY_TYPE_NOT_ENABLED"
     IDENTITY_UNCHANGED = "IDENTITY_UNCHANGED"
+    IDENTITY_MISMATCH = "IDENTITY_MISMATCH"
     IDENTITY_TAKEN = "IDENTITY_TAKEN"
     IDENTITY_TOMBSTONED = "IDENTITY_TOMBSTONED"
     SOURCE_NOT_FOUND = "SOURCE_NOT_FOUND"
-    SOURCE_IS_DRAFT = "SOURCE_IS_DRAFT"
+    SOURCE_IS_PRELIM = "SOURCE_IS_PRELIM"
     ASSET_NOT_IN_SOURCE = "ASSET_NOT_IN_SOURCE"
     MAPPING_INVALID = "MAPPING_INVALID"
     CHECKSUM_UNPAIRED = "CHECKSUM_UNPAIRED"
@@ -33,16 +34,20 @@ class CopyErrorCode(str, enum.Enum):
 class CopyProvenance(BaseModel):
     """How the transfer was performed, as far as the caller cares to say.
 
-    Lands on the lineage edge rather than the dataset: it describes the act
-    of copying, which happened once, not the data, which outlives the job
-    that moved it. Extra keys are sent through untouched; `_catalog` is
+    Lands on the lineage edge for a fork and on the instance for a mirror,
+    never on the dataset: it describes the act of copying, which happened
+    once, not the data, which outlives the job that moved it. Extra keys are sent through untouched; `_catalog` is
     reserved and the server overwrites it.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    hermes_job: str | None = Field(
-        default=None, description="Hermes job id that performed the transfer"
+    hermes_job_id: str | None = Field(
+        default=None,
+        # `hermes_job` is the name this field shipped under; the API only reads
+        # `hermes_job_id`, so the old spelling is accepted and sent as the new.
+        validation_alias=AliasChoices("hermes_job_id", "hermes_job"),
+        description="Hermes job id that performed the transfer",
     )
     transfer_completed_at: datetime.datetime | None = Field(
         default=None, description="When the transfer finished"
@@ -91,6 +96,8 @@ class DatasetCopyRequest(BaseModel):
 
     No field names the source — the path does — and none carries
     `governance`, which a copy inherits: a transfer does not widen access.
+    For a mirror, `project`, `canonical_id` and `version` must equal the
+    source's: they assert which record is being mirrored.
     Extras are forbidden here as they are server-side, so a stray key fails
     locally instead of coming back as a 422.
     """
@@ -110,8 +117,17 @@ class DatasetCopyRequest(BaseModel):
         min_length=1,
         description="One entry per asset at the destination. The set need not cover the source",
     )
-    lineage_metadata: CopyProvenance = Field(
-        description="Transfer provenance, recorded on the lineage edge"
+    lineage_metadata: CopyProvenance | None = Field(
+        default=None,
+        description="Transfer provenance, recorded on the edge for a fork and on the instance for a mirror",
+    )
+    copied_from_instance_id: str | None = Field(
+        default=None,
+        description="Live instance of the source the bytes were read from; defaults to its serving instance",
+    )
+    instance_metadata: InstanceMetadata | None = Field(
+        default=None,
+        description="Recorded on the instance this copy creates (the mirror, or a fork's new primary). On a mirror its keys win over same-named lineage_metadata keys",
     )
 
 
@@ -123,8 +139,12 @@ class DatasetCopyResponse(BaseModel):
     project: str = Field(description="The copy's project")
     canonical_id: str = Field(description="The copy's canonical id")
     version: str = Field(description="The copy's version")
-    lineage_edge_id: str = Field(
-        description="The copy_of edge from the source to the copy"
+    lineage_edge_id: str | None = Field(
+        default=None,
+        description="Fork only: the copy_of edge from the source to the copy",
+    )
+    instance_id: str | None = Field(
+        default=None, description="Mirror only: the instance registered for the copy"
     )
 
 

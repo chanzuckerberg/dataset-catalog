@@ -252,7 +252,7 @@ The builder exposes further optional methods:
 |--------|-------------|
 | `.described(text)` | Set a free-text description |
 | `.as_latest(bool)` | Mark as the latest version (default `True`) |
-| `.as_draft(bool)` | Register as a draft (`True`, the default) or explicitly `active` (`False`) |
+| `.as_prelim(bool)` | Register as prelim (`True`, the default) or explicitly `active` (`False`); `.as_draft()` is an alias |
 | `.of_type(DatasetType)` | Set `dataset_type` to `raw`, `processed` or `analysis` |
 | `.with_sample(**kwargs)` | Populate `SampleMetadata` (organism, tissue, disease, …) |
 | `.with_experiment(**kwargs)` | Populate `ExperimentMetadata` (sub_modality, assay, …) |
@@ -455,6 +455,7 @@ results = client.datasets.search(
     observation_unit=ObservationUnit.bulk,     # from metadata.data_summary
     is_combined=False,                         # see note below
     uri_prefix="s3://bucket/project",          # datasets with a file under this prefix
+    collection_id="collection-uuid",           # datasets in this collection
     facets=["modality", "project"],            # repeatable; returns bucket counts
     fields=["license", "cell_count"],          # extra fields on each hit
     sort=DatasetSortOption.relevance,          # optional; omit to use the server default
@@ -494,17 +495,22 @@ for hit in client.datasets.iter_search(q="rna-seq liver", limit=1000):
 ### Dataset history
 
 ```python
-from catalog_client import AuditLogEventType
+from catalog_client import AuditLogEventType, AuditLogOrder
 
 history = client.datasets.history(
     "dataset-uuid",
     event_type=AuditLogEventType.updated,  # optional filter
+    order=AuditLogOrder.desc,              # newest first; unset leaves the server's asc
     skip=0,
     limit=10,
 )
 for entry in history.results:
     print(entry.event_type, entry.actor, entry.timestamp)
 ```
+
+Pass `order=AuditLogOrder.desc` to read recent changes: in ascending order the
+newest events sit on the last page, which costs an extra request and a growing
+`skip` to reach.
 
 ### Get a single dataset
 
@@ -566,6 +572,10 @@ page = client.datasets.resolve(
 )
 ```
 
+Every version registered at the URI matches by default. Pass `only_latest=True` to
+keep only `is_latest` datasets — a path that only an older version was registered at
+then resolves to nothing.
+
 Paging is by cursor only, capped at 100 per page. `iter_resolve()` walks the whole
 result set for you:
 
@@ -577,13 +587,18 @@ for dataset in client.datasets.iter_resolve("s3://bucket/proj", scope=LocationSc
 ### Register a copy of a dataset
 
 Records the catalog side of a transfer that has *already happened* — the catalog
-never moves bytes. The destination record and the `copy_of` lineage edge tying it
-to the source are written in one transaction, so a copy and the record of whose
-copy it is are never stored apart.
+never moves bytes. `copy_type` is required and never inferred:
 
-`copy_type` is required and never inferred. `fork` gives the copy an identity of
-its own; `mirror` (another location of the same dataset) is not enabled yet and
-returns `COPY_TYPE_NOT_ENABLED`.
+- **`fork`** — the copy becomes a dataset of its own, written in one transaction
+  with the `copy_of` lineage edge tying it to the source. The response carries
+  `lineage_edge_id`.
+- **`mirror`** — the copy is another *instance* of the same dataset: no second
+  record, no edge. `project`, `canonical_id` and `version` must equal the source's
+  (a mismatch is `IDENTITY_MISMATCH`), and the response carries `instance_id`. See
+  [Dataset instances](#dataset-instances-and-shapev2).
+
+Deployments that predate mirror support refuse it with a `501`; `CopyError.code` is the
+plain string `"COPY_TYPE_NOT_ENABLED"`.
 
 ```python
 from catalog_client import (
@@ -613,7 +628,7 @@ result = client.datasets.copy(
             )
         ],
         lineage_metadata=CopyProvenance(
-            hermes_job="job-8f21",
+            hermes_job_id="job-8f21",
             requested_by="someone@chanzuckerberg.com",
         ),
     ),
@@ -621,6 +636,43 @@ result = client.datasets.copy(
 )
 print(result.dataset_id, result.lineage_edge_id)
 ```
+
+A mirror takes the same request, with the source's own identity. `lineage_metadata`
+is optional for both types (on a mirror it is recorded on the instance), and
+`copied_from_instance_id` names the instance the bytes were read from when it is not
+the source's primary. `instance_metadata` (`instance_owner`, `ttl`, plus any keys of
+your own) is recorded on the instance the copy creates; on a mirror its keys win over
+same-named `lineage_metadata` keys. The catalog records `ttl` but never expires a copy
+on its own. `DatasetRequest.instance_metadata` does the same at registration, landing
+on the primary:
+
+```python
+result = client.datasets.copy(
+    source.id,
+    DatasetCopyRequest(
+        project=source.project,
+        canonical_id=source.canonical_id,
+        version=source.version,
+        storage_platform=StoragePlatform.sf_hpc,
+        root_uri="/hpc/projects/cryoet/10053/",
+        entries=[
+            CopyEntry(
+                location_uri="/hpc/projects/cryoet/10053/tomogram.zarr",
+                relative_path="tomogram.zarr",
+                source_relative_path="tomogram.zarr",
+                asset_type=AssetType.folder,
+                storage_platform=StoragePlatform.sf_hpc,
+            )
+        ],
+    ),
+    copy_type=CopyType.mirror,
+)
+print(result.instance_id)   # lineage_edge_id is None for a mirror
+```
+
+A mirror is idempotent on `(dataset, storage_platform, root_uri)`. Entries need not
+cover the source: register a partial mirror and fill it in later with
+`datasets.update_instance()`.
 
 There is no `governance` field: a copy inherits the source's, because a transfer
 does not widen access. Sending one is a `422`.
@@ -632,8 +684,8 @@ transfer wrote. Naming a path the source lacks is an error, so a typo does not
 quietly become destination-only content.
 
 **Replaying is safe.** The destination identity is the idempotency key, so a replay
-returns the same ids and writes nothing. Correct a registered copy with
-`datasets.update()`, not by replaying with changed entries.
+returns the same ids and writes nothing. Correct a fork with `datasets.update()` and a
+mirror with `datasets.update_instance()`, not by replaying with changed entries.
 
 A refusal raises `CopyError`, which carries the code to branch on and says whether
 retrying can help:
@@ -653,7 +705,7 @@ except CopyError as exc:
 A refusal is still the status code it arrived as. `CopyAuthenticationError` (401) is
 also an `AuthenticationError`, `CopyNotFoundError` (404) a `NotFoundError`,
 `CopyValidationError` (422) a `ValidationError`, and `CopyServerError` (5xx, including
-the retryable `LINEAGE_WRITE_FAILED` and the `501` mirror refusal) a
+the retryable `LINEAGE_WRITE_FAILED` and a pre-mirror deployment's `501`) a
 `CatalogServerError` — so existing handlers and retry wrappers built on those keep
 working, and `CopyError` is there when you want the code:
 
@@ -666,6 +718,126 @@ except CatalogServerError as exc:
     if getattr(exc, "retryable", False):
         ...          # LINEAGE_WRITE_FAILED — nothing was written, retry as-is
 ```
+
+### Dataset instances and `shape=v2`
+
+An *instance* is one copy of a dataset's bytes: a `root_uri` on one
+`storage_platform`, holding its own assets. Every dataset has a **primary** instance
+(the one a dataset write rewrites); mirrors registered through `copy()` add more.
+Equal `relative_path`s across instances are the same content in different places.
+
+**Choosing the body.** The dataset reads — `get`, `list`, `iter_all`, `resolve`,
+`iter_resolve`, hydrated `search`/`iter_search` — and `create`/`update` take
+`shape=`. The default `DatasetShape.v1` is unchanged: every live location of the
+dataset in a flat `locations` list. `DatasetShape.v2` drops `locations` and returns the
+`…V2` models, which group the same rows under `instances`, one entry per copy. The
+return type follows `shape`, so type checkers see the right model without a cast:
+
+```python
+from catalog_client import DatasetShape, StoragePlatform
+
+ds = client.datasets.get(dataset_id, shape=DatasetShape.v2)   # DatasetWithRelationsResponseV2
+for inst in ds.instances:                                     # primary first
+    print(inst.storage_platform, inst.root_uri, inst.is_primary, len(inst.locations))
+```
+
+A dataset read always carries every live copy; to pick copies by platform or primary
+flag, use `list_instances()` below.
+
+**Managing instances.** These routes are not paginated — a dataset has a handful of
+copies.
+
+```python
+# GET /datasets/{id}/instances — primary first, each with its assets
+listing = client.datasets.list_instances(
+    dataset_id,
+    storage_platform=StoragePlatform.s3,   # optional
+    is_primary=False,                      # optional: only mirrors
+    include_tombstoned=True,               # optional: removed copies too
+)
+
+# GET /datasets/{id}/instances/{instance_id}
+inst = client.datasets.get_instance(dataset_id, instance_id)
+
+# PATCH — matched by location_uri: new URIs are added, known ones updated.
+# Assets you omit stay; only fields you set are sent.
+from catalog_client import DataAssetRequest, DatasetInstanceUpdate
+
+inst = client.datasets.update_instance(
+    dataset_id,
+    instance_id,
+    DatasetInstanceUpdate(locations=[
+        DataAssetRequest(
+            location_uri="/hpc/projects/cryoet/10053/annotations/",
+            asset_type=AssetType.folder,
+            storage_platform=StoragePlatform.sf_hpc,
+        ),
+    ]),
+)
+
+# Metadata alone works too: it replaces the copy's metadata in full
+import datetime
+
+from catalog_client import InstanceMetadata
+
+client.datasets.update_instance(
+    dataset_id,
+    instance_id,
+    DatasetInstanceUpdate(
+        instance_metadata=InstanceMetadata(
+            instance_owner="team-cryoet",
+            ttl=datetime.datetime(2027, 6, 1, tzinfo=datetime.UTC),
+        )
+    ),
+)
+
+# POST …/promote — make this copy the primary; the old primary is demoted
+client.datasets.promote_instance(dataset_id, instance_id)
+
+# DELETE — tombstone one asset of one copy, or the whole copy
+client.datasets.delete_instance_asset(dataset_id, instance_id, asset_id)
+client.datasets.delete_instance(dataset_id, instance_id)
+```
+
+`list_instances()` returns a `DatasetInstanceListResponse`:
+
+```json
+{
+  "dataset_id": "01a1d90d-81de-7bc2-92d4-e88de833c93f",
+  "results": [
+    {
+      "id": "01a1d90d-81df-7faf-a03f-ca1b9a45dbed",
+      "dataset_id": "01a1d90d-81de-7bc2-92d4-e88de833c93f",
+      "root_uri": "s3://cryoet-data-portal-public/10463/",
+      "storage_platform": "s3",
+      "is_primary": true,
+      "metadata": {},
+      "tombstoned": false,
+      "created_at": "2026-11-14T07:55:03.520347Z",
+      "last_modified_at": "2026-11-14T07:55:03.520347Z",
+      "locations": [
+        {
+          "id": "01a1d90d-81de-7322-8440-e5e71fa947d1",
+          "location_uri": "s3://cryoet-data-portal-public/10463/25jan16a_Position_103_3/",
+          "relative_path": "25jan16a_Position_103_3/",
+          "instance_id": "01a1d90d-81df-7faf-a03f-ca1b9a45dbed",
+          "asset_type": "folder",
+          "storage_platform": "s3"
+        }
+      ]
+    }
+  ],
+  "location_access": "visible"
+}
+```
+
+`get_instance()` and `update_instance()` return one entry of `results`
+(`DatasetInstanceWithLocationsResponse`); `promote_instance()` returns it without
+`locations` (`DatasetInstanceResponse`). The server refuses two deletes with HTTP
+`409` — the primary instance (promote another first, or delete the dataset), and an
+instance's last live asset. The SDK does not map `409` to a `CatalogError`, so it
+surfaces as `httpx.HTTPStatusError`. Removing a primary asset does not cascade to the
+mirrors.
 
 ### Update a dataset
 
@@ -691,28 +863,40 @@ updated = client.datasets.update(
 print(updated.id)  # may differ if signature fields changed
 ```
 
-Responses carry `record_status` — `active`, `tombstoned` or `draft` — alongside the
+Responses carry `record_status` — `active`, `tombstoned` or `prelim` — alongside the
 boolean `tombstoned`. It is `None` when talking to a deployment that predates it.
 
-### Drafts
+### Prelim datasets
 
-Set `record_status=RecordStatus.draft` on a `DatasetRequest` (or call `.as_draft()` on the
-builder) to register a dataset before its data is ready to hand out. A draft is listed,
-searchable and resolvable like any record, but the catalog returns its `locations` empty on
-every read, and copying it fails with `CopyError` code `SOURCE_IS_DRAFT`. To publish it,
-update it with `record_status=RecordStatus.active`: same id, `record_version` + 1.
+Set `record_status=RecordStatus.prelim` on a `DatasetRequest` (or call `.as_prelim()` on the
+builder; `.as_draft()` is an alias) to register a dataset before its data is ready to hand
+out. A prelim dataset is listed, searchable and resolvable like any record, but its
+`locations` (and `list_instances()` results) come back empty to everyone except its
+registrant, and it cannot be `public`. Copying it fails with `CopyError` code
+`SOURCE_IS_PRELIM`. To publish it, update it with `record_status=RecordStatus.active`: same
+id, `record_version` + 1.
+
+Every dataset response, and `list_instances()`, says why its locations are or aren't
+there in `location_access` (`LocationAccess`):
+
+| Value | Meaning |
+|-------|---------|
+| `visible` | Not prelim; locations are shown (the default) |
+| `registrant` | Prelim, shown because you registered it |
+| `hidden` | Prelim and not yours; locations are empty — ask its `data_steward` |
 
 `update()` only sends the fields you set, so an update that leaves `record_status` out keeps
-the record's current status. Only `draft` and `active` can be written; use `delete()` to
-tombstone.
+the record's current status. Only `prelim` and `active` can be written; use `delete()` to
+tombstone. The catalog renamed `draft` to `prelim`: `RecordStatus.draft` no longer exists,
+and the server rejects `"draft"` with a `422`.
 
 ```python
-from catalog_client import RecordStatus
+from catalog_client import LocationAccess, RecordStatus
 
-draft = client.datasets.create(request.model_copy(update={"record_status": RecordStatus.draft}))
-assert draft.locations == []
+prelim = client.datasets.create(request.model_copy(update={"record_status": RecordStatus.prelim}))
+assert prelim.location_access is LocationAccess.registrant
 
-live = client.datasets.update(draft.id, request.model_copy(update={"record_status": RecordStatus.active}))
+live = client.datasets.update(prelim.id, request.model_copy(update={"record_status": RecordStatus.active}))
 assert live.locations
 ```
 
@@ -1202,6 +1386,12 @@ sensitivity unknown.
 | `DatasetCreate`                | **Deprecated** — alias for `DatasetRequest`, will be removed           |
 | `DatasetResponse`              | Return value from create / update                                      |
 | `DatasetWithRelationsResponse` | Return value from get / list (includes optional lineage + collections) |
+| `DatasetResponseV2` / `DatasetWithRelationsResponseV2` | The same, under `shape=DatasetShape.v2`: no `locations`, assets only under `instances` |
+| `DatasetInstanceResponse`      | One copy of a dataset — `root_uri`, `storage_platform`, `is_primary`   |
+| `DatasetInstanceWithLocationsResponse` | An instance with its `locations`; the entries of a dataset's `instances` |
+| `DatasetInstanceListResponse`  | `datasets.list_instances()` result — `dataset_id`, `results` (not paginated), `location_access` |
+| `DatasetInstanceUpdate`        | `datasets.update_instance()` body — `locations` to add or update, and/or `instance_metadata` |
+| `InstanceMetadata`             | One copy's `metadata` — `instance_owner`, `ttl`, open keys; on `DatasetRequest`, `DatasetCopyRequest`, `DatasetInstanceUpdate` |
 | `DataAssetRequest`             | Asset entry inside `DatasetRequest.locations`                          |
 | `DataAssetResponse`            | Asset entry inside response `locations`                                |
 | `GovernanceMetadata`           | Access control and ownership info; `data_steward`, `is_pii` and `is_phi` are required |
@@ -1222,6 +1412,7 @@ sensitivity unknown.
 | `CursorPaginatedResponse[T]`   | Wrapper for `datasets.list()` — adds `next_cursor`; `total` and `offset` are nullable |
 | `DatasetSearchResponse[T]`     | `datasets.search()` result — `total` (nullable), `limit`, `next_cursor`, `results`, `facets` (no `offset`). Generic over the hit type, so `hydrate` is validated rather than guessed |
 | `DatasetSearchPage`            | What `search()` returns: `DatasetSearchResponse[DatasetResponse]` when `hydrate=True`, `DatasetSearchResponse[DatasetSearchHit]` otherwise |
+| `DatasetSearchPageV2`          | What `search(shape=DatasetShape.v2)` returns — the hydrated arm holds `DatasetResponseV2` |
 | `DatasetSearchHit`             | Lightweight search hit; extra `fields=` land in `model_extra`          |
 
 ### Enums
@@ -1232,12 +1423,16 @@ sensitivity unknown.
 | `DatasetType` | `raw`, `processed`, `analysis` |
 | `AssetType` | `file`, `folder` |
 | `StoragePlatform` | `s3`, `sf_hpc`, `chi_hpc`, `ny_hpc`, `reef`, `kelp`, `atoll`, `reef_nonprod`, `orca`, `shoal`, `external`, `other` |
-| `RecordStatus` | `draft`, `active`, `tombstoned` — `DatasetResponse.record_status`; `DatasetRequest.record_status` takes `draft` or `active` |
+| `RecordStatus` | `prelim`, `active`, `tombstoned` — `DatasetResponse.record_status`; `DatasetRequest.record_status` takes `prelim` or `active` |
+| `LocationAccess` | `visible`, `registrant`, `hidden` — `location_access` on dataset responses and `list_instances()` |
 | `LineageType` | `version_of`, `transformed_from`, `copy_of` |
 | `CollectionType` | `publication`, `training`, `study`, `experiment` |
 | `ObservationUnit` | `single_cell`, `single_nucleus`, `pseudobulk`, `bulk` — `metadata.data_summary.observation_unit` |
 | `LocationScope` | `exact`, `ancestor`, `descendant` — `datasets.resolve()` |
-| `CopyType` | `fork`, `mirror` — `datasets.copy()`; `mirror` is not enabled yet |
-| `CopyErrorCode` | the nine refusal codes on `CopyError.code` |
+| `AuditLogEventType` | `created`, `updated`, `tombstoned`, `lineage_added`, `lineage_removed`, `instance_added`, `instance_removed`, `primary_changed` — `DatasetAuditLogResponse.event_type` |
+| `AuditLogOrder` | `asc`, `desc` — `datasets.history()`; unset omits the param |
+| `CopyType` | `fork`, `mirror` — `datasets.copy()` |
+| `CopyErrorCode` | the refusal codes on `CopyError.code`; a code the client doesn't know arrives as a plain `str` |
+| `DatasetShape` | `v1` (default), `v2` — the `shape=` of dataset reads and writes |
 | `DatasetSortOption` | `relevance`, `alphabetical`, `last_modified`, `newest`, `oldest` — `datasets.search()`; unset omits the param |
 | `DatasetListSortOption` | `last_modified`, `newest`, `oldest` — `datasets.list()`; unset omits the param |

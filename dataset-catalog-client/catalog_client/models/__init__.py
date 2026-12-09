@@ -25,6 +25,7 @@ from catalog_client.models.copy import (
 )
 from catalog_client.models.dataset import (
     AuditLogEventType,
+    AuditLogOrder,
     DatasetAuditLogResponse,
     DatasetCreate,
     DatasetListSortOption,
@@ -32,18 +33,30 @@ from catalog_client.models.dataset import (
     DatasetRef,
     DatasetRequest,
     DatasetResponse,
+    DatasetResponseV2,
     DatasetSearchHit,
     DatasetSearchPage,
+    DatasetSearchPageV2,
     DatasetSearchResponse,
+    DatasetShape,
     DatasetSortOption,
     DatasetType,
     DatasetWithRelationsResponse,
+    DatasetWithRelationsResponseV2,
     FacetBucket,
     RecordStatus,
 )
 from catalog_client.models.governance import (
     GovernanceMetadata,
     GovernanceMetadataResponse,
+)
+from catalog_client.models.instance import (
+    DatasetInstanceListResponse,
+    DatasetInstanceResponse,
+    DatasetInstanceUpdate,
+    DatasetInstanceWithLocationsResponse,
+    InstanceMetadata,
+    LocationAccess,
 )
 from catalog_client.models.lineage import (
     LineageEdgeRequest,
@@ -73,6 +86,7 @@ from catalog_client.models.quality import DataQualityChecks
 __all__ = [
     "AssetType",
     "AuditLogEventType",
+    "AuditLogOrder",
     "BiologicalAnnotation",
     "ChannelMetadata",
     "ChannelNormalization",
@@ -109,6 +123,15 @@ __all__ = [
     "DatasetSortOption",
     "DatasetType",
     "DatasetWithRelationsResponse",
+    "InstanceMetadata",
+    "DatasetInstanceWithLocationsResponse",
+    "DatasetInstanceUpdate",
+    "DatasetInstanceResponse",
+    "DatasetInstanceListResponse",
+    "DatasetWithRelationsResponseV2",
+    "DatasetShape",
+    "DatasetSearchPageV2",
+    "DatasetResponseV2",
     "ExperimentMetadata",
     "FacetBucket",
     "GovernanceMetadata",
@@ -117,6 +140,7 @@ __all__ = [
     "LineageEdgeRequest",
     "LineageEdgeResponse",
     "LineageType",
+    "LocationAccess",
     "LocationScope",
     "ObservationUnit",
     "OntologyEntry",

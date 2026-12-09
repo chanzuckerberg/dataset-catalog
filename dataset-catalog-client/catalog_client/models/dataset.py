@@ -14,6 +14,11 @@ from catalog_client.models.governance import (
     GovernanceMetadata,
     GovernanceMetadataResponse,
 )
+from catalog_client.models.instance import (
+    DatasetInstanceWithLocationsResponse,
+    InstanceMetadata,
+    LocationAccess,
+)
 from catalog_client.models.metadata import DatasetMetadata
 from catalog_client.models.quality import DataQualityChecks
 
@@ -42,17 +47,38 @@ class AuditLogEventType(str, enum.Enum):
     tombstoned = "tombstoned"
     lineage_added = "lineage_added"
     lineage_removed = "lineage_removed"
+    instance_added = "instance_added"
+    instance_removed = "instance_removed"
+    primary_changed = "primary_changed"
+
+
+class AuditLogOrder(str, enum.Enum):
+    """Timestamp order of a dataset's audit history."""
+
+    asc = "asc"
+    desc = "desc"
 
 
 class RecordStatus(str, enum.Enum):
     """Lifecycle state of a dataset record, set by the catalog."""
 
-    draft = "draft"
+    prelim = "prelim"
     active = "active"
     tombstoned = "tombstoned"
 
 
-WritableRecordStatus = Literal[RecordStatus.draft, RecordStatus.active]
+WritableRecordStatus = Literal[RecordStatus.prelim, RecordStatus.active]
+
+
+class DatasetShape(str, enum.Enum):
+    """Which dataset body a read returns.
+
+    `v1` carries every live instance's assets in a flat `locations` list;
+    `v2` carries the same rows grouped under `instances` instead.
+    """
+
+    v1 = "v1"
+    v2 = "v2"
 
 
 class DatasetSortOption(str, enum.Enum):
@@ -150,9 +176,16 @@ class DatasetRequest(_DatasetBase):
         min_length=1,
         description="Prefix every location sits under; the server derives it when omitted. On update it selects which existing instance the locations describe",
     )
+    # Not None: the create body is dumped with nulls kept, and the route
+    # rejects a null here. Empty is the no-op value — on update it leaves the
+    # instance's metadata untouched.
+    instance_metadata: InstanceMetadata = Field(
+        default_factory=InstanceMetadata,
+        description="Facts about the copy `locations` describe, stored on that instance as its metadata. On registration it lands on the primary; on update a non-empty value replaces it, empty leaves it untouched",
+    )
     record_status: WritableRecordStatus | None = Field(
         default=None,
-        description="draft or active. A draft dataset is listed and searchable, but the catalog hides its locations until the draft is promoted to active. If this param is omitted, we default to active. Use delete() to tombstone.",
+        description="prelim or active. A prelim dataset is listed and searchable, but its locations come back empty to everyone but its registrant until it is set to active, and it cannot be public. Omitted on registration it defaults to active; omitted on an update the record keeps its status. Use delete() to tombstone.",
     )
 
     @field_validator("cross_db_references", mode="before")
@@ -177,7 +210,7 @@ class DatasetCreate(DatasetRequest):
         super().__init__(**data)
 
 
-class DatasetResponse(_DatasetBase):
+class _DatasetResponseBase(_DatasetBase):
     governance: GovernanceMetadataResponse = Field(  # type: ignore[assignment]
         description="Access control and compliance metadata"
     )
@@ -192,7 +225,7 @@ class DatasetResponse(_DatasetBase):
     tombstoned: bool = Field(description="Whether the dataset has been soft-deleted")
     record_status: RecordStatus | None = Field(
         default=None,
-        description="Lifecycle state (draft, active or tombstoned), or None when the deployment did not report one",
+        description="Lifecycle state (prelim, active or tombstoned), or None when the deployment did not report one",
     )
     created_at: datetime.datetime = Field(
         description="Timestamp when the dataset was first created"
@@ -200,12 +233,12 @@ class DatasetResponse(_DatasetBase):
     last_modified_at: datetime.datetime = Field(
         description="Timestamp when the dataset was last updated"
     )
-    locations: list[DataAssetResponse] = Field(
-        default_factory=list,
-        description="List of data assets that comprise this dataset",
-    )
     record_version: int = Field(
         description="Internal version number for tracking changes to the record"
+    )
+    location_access: LocationAccess = Field(
+        default=LocationAccess.visible,
+        description="Whether locations are shown: visible (not prelim), registrant (prelim, shown because you registered it) or hidden (prelim; ask its data_steward)",
     )
 
     @field_validator("cross_db_references", mode="before")
@@ -217,9 +250,25 @@ class DatasetResponse(_DatasetBase):
         return v
 
 
-class DatasetWithRelationsResponse(DatasetResponse):
-    """DatasetResponse extended with optional sideloaded relations."""
+class DatasetResponse(_DatasetResponseBase):
+    """A dataset in the default `shape=v1` body."""
 
+    locations: list[DataAssetResponse] = Field(
+        default_factory=list,
+        description="Assets of every live instance, flattened",
+    )
+
+
+class DatasetResponseV2(_DatasetResponseBase):
+    """A dataset in the `shape=v2` body: assets live only under `instances`."""
+
+    instances: list[DatasetInstanceWithLocationsResponse] = Field(
+        default_factory=list,
+        description="Every live copy of the dataset, primary first, each with its locations",
+    )
+
+
+class _DatasetRelations(BaseModel):
     incoming_lineage: list[LineageEdgeResponse] | None = Field(
         default=None,
         description="Lineage edges where this dataset is the destination (what this dataset was derived from)",
@@ -233,16 +282,25 @@ class DatasetWithRelationsResponse(DatasetResponse):
     )
 
 
-DatasetWithRelationsResponse.model_rebuild(
-    _types_namespace={
-        "LineageEdgeResponse": __import__(
-            "catalog_client.models.lineage", fromlist=["LineageEdgeResponse"]
-        ).LineageEdgeResponse,
-        "CollectionResponse": __import__(
-            "catalog_client.models.collection", fromlist=["CollectionResponse"]
-        ).CollectionResponse,
-    }
-)
+# The mixin comes first so its fields serialise after the dataset's own.
+class DatasetWithRelationsResponse(_DatasetRelations, DatasetResponse):
+    """DatasetResponse extended with optional sideloaded relations."""
+
+
+class DatasetWithRelationsResponseV2(_DatasetRelations, DatasetResponseV2):
+    """DatasetResponseV2 extended with optional sideloaded relations."""
+
+
+_RELATION_TYPES = {
+    "LineageEdgeResponse": __import__(
+        "catalog_client.models.lineage", fromlist=["LineageEdgeResponse"]
+    ).LineageEdgeResponse,
+    "CollectionResponse": __import__(
+        "catalog_client.models.collection", fromlist=["CollectionResponse"]
+    ).CollectionResponse,
+}
+DatasetWithRelationsResponse.model_rebuild(_types_namespace=_RELATION_TYPES)
+DatasetWithRelationsResponseV2.model_rebuild(_types_namespace=_RELATION_TYPES)
 
 
 class DatasetSearchHit(BaseModel):
@@ -330,6 +388,9 @@ class DatasetSearchResponse(BaseModel, Generic[_SearchResultT]):
 # literal can narrow on it without an isinstance check.
 DatasetSearchPage = (
     DatasetSearchResponse[DatasetResponse] | DatasetSearchResponse[DatasetSearchHit]
+)
+DatasetSearchPageV2 = (
+    DatasetSearchResponse[DatasetResponseV2] | DatasetSearchResponse[DatasetSearchHit]
 )
 
 
