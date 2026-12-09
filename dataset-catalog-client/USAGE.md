@@ -68,16 +68,24 @@ catalog get my-dataset --version 1.0.0 --project atlas
 # Which dataset is registered at this path?
 catalog resolve s3://bucket/proj/raw/sample.h5ad
 catalog resolve /hpc/projects/x/run-01 --scope ancestor --storage-platform sf_hpc
+catalog resolve s3://bucket/proj/raw/ --scope descendant --only-latest
 
 # Narrow by any v1.8 search filter
 catalog search --observation-unit single_nucleus --dataset-type processed --no-combined
 catalog search --uri-prefix s3://bucket/proj/ --storage-platform reef --fields description,doi
+catalog search --collection-id <collection-uuid> --hydrate --shape v2
 
 # Exact-coordinate listing (compact summaries; --full for complete records)
 catalog list --project atlas --canonical-id my-dataset --all-versions
 
 # Audit log of one dataset: who changed what, and when
 catalog history 6f9d1c2e-...-uuid --event-type updated --since 2026-01-01
+catalog history 6f9d1c2e-...-uuid --order desc --limit 3
+
+# Every copy of a dataset's bytes, each followed by its locations; or one copy
+catalog instances 6f9d1c2e-...-uuid
+catalog instances 6f9d1c2e-...-uuid --mirrors --storage-platform sf_hpc
+catalog instances 6f9d1c2e-...-uuid <instance-uuid>
 
 # Walk provenance up (ancestors), down (derived datasets), or both
 catalog lineage 6f9d1c2e-...-uuid --direction up --depth 3
@@ -85,6 +93,7 @@ catalog lineage 6f9d1c2e-...-uuid --direction up --depth 3
 # Browse collections
 catalog collections list
 catalog collections entries <collection-uuid>
+catalog collections entries <collection-uuid> --entry-type collection
 catalog collections parents <collection-uuid>
 
 # Hash a local path or S3 URI — no catalog credentials involved
@@ -103,8 +112,15 @@ Useful flags:
 - `--fields` (`search`) — comma-separated dataset fields to add to each lightweight hit, e.g. `--fields description,doi`.
 - `--storage-platform`, `--dataset-type`, `--observation-unit` (`search`) — validated against the installed client's enums, so a typo exits with code 2 instead of silently matching nothing.
 - `--combined` / `--no-combined` (`search`) — only combined or only uncombined datasets; omit both for no filter.
-- `--include-tombstoned` (`get`, `list`) — include deleted records; `record_status` in the output tells `draft`, `active`, and `tombstoned` apart.
+- `--include-tombstoned` (`get`, `list`, `instances`) — include deleted records; `record_status` in the output tells `prelim`, `active`, and `tombstoned` apart.
+- `--collection-id` (`search`) — only datasets in this collection.
+- `--shape` (`get`, `list --full`, `resolve`, `search --hydrate`) — `v2` groups locations under `instances`, one entry per copy; `v1` (the default) is the flat `locations` list.
+- `--no-total` (`list`) — skip the count query; `total` comes back `null`.
+- `--only-latest` (`resolve`) — keep only `is_latest` datasets; a URI only an older version was registered at then resolves to nothing.
 - `--since` / `--until` (`history`) — ISO 8601 timestamps bounding the audit window; `--skip`/`--limit` page it (this route pages by `skip`, not `offset`).
+- `--order` (`history`) — `asc` (the server default) or `desc`.
+- `--entry-type` (`collections entries`) — `dataset` or `collection`.
+- `--primary` / `--mirrors`, `--storage-platform` (`instances`) — narrow the listing; not valid with an `INSTANCE_ID`. The table prints each copy's ID, platform, root URI and primary flag, then its locations with complete, untruncated URIs.
 - `--type` (`lineage`) — restrict the walk to one edge type (`version_of`, `transformed_from`, `copy_of`).
 
 Example `facets` output (`-o json`):
