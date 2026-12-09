@@ -28,6 +28,13 @@
   algorithm labels, file hashes, and existing checksummed assets remain unchanged.
   Recompute older nested-folder checksums before comparing them with new values.
 
+## [1.8.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-client-v1.7.0...catalog-client-v1.8.0) (2026-12-09)
+
+
+### Features
+
+* **client:** catch the catalog CLI up with the prod read API ([#116](https://github.com/chanzuckerberg/dataset-catalog/issues/116)) ([40e8212](https://github.com/chanzuckerberg/dataset-catalog/commit/40e8212a95acc5c7819ddf6c7390e66cf039c961))
+
 ## [1.7.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-client-v1.6.0...catalog-client-v1.7.0) (2026-12-09)
 
 
