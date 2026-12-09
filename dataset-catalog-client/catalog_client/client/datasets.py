@@ -370,7 +370,8 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]: ...
+    ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]:
+        pass
 
     @overload
     def list(
@@ -391,7 +392,8 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]: ...
+    ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]:
+        pass
 
     def list(
         self,
@@ -468,7 +470,8 @@ class DatasetClient(_SyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> Iterator[DatasetWithRelationsResponse]: ...
+    ) -> Iterator[DatasetWithRelationsResponse]:
+        pass
 
     @overload
     def iter_all(
@@ -486,7 +489,8 @@ class DatasetClient(_SyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> Iterator[DatasetWithRelationsResponseV2]: ...
+    ) -> Iterator[DatasetWithRelationsResponseV2]:
+        pass
 
     def iter_all(
         self,
@@ -566,7 +570,8 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetSearchPage: ...
+    ) -> DatasetSearchPage:
+        pass
 
     @overload
     def search(
@@ -598,7 +603,8 @@ class DatasetClient(_SyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetSearchPageV2: ...
+    ) -> DatasetSearchPageV2:
+        pass
 
     def search(
         self,
@@ -683,7 +689,8 @@ class DatasetClient(_SyncBase):
         *,
         shape: Literal[DatasetShape.v1] = ...,
         **kwargs: object,
-    ) -> Iterator[DatasetResponse | DatasetSearchHit]: ...
+    ) -> Iterator[DatasetResponse | DatasetSearchHit]:
+        pass
 
     @overload
     def iter_search(
@@ -691,7 +698,8 @@ class DatasetClient(_SyncBase):
         *,
         shape: Literal[DatasetShape.v2],
         **kwargs: object,
-    ) -> Iterator[DatasetResponseV2 | DatasetSearchHit]: ...
+    ) -> Iterator[DatasetResponseV2 | DatasetSearchHit]:
+        pass
 
     def iter_search(
         self,
@@ -726,7 +734,8 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetSearchResponse[DatasetResponse]: ...
+    ) -> DatasetSearchResponse[DatasetResponse]:
+        pass
 
     @overload
     def resolve(
@@ -739,7 +748,8 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetSearchResponse[DatasetResponseV2]: ...
+    ) -> DatasetSearchResponse[DatasetResponseV2]:
+        pass
 
     def resolve(
         self,
@@ -797,7 +807,8 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> Iterator[DatasetResponse]: ...
+    ) -> Iterator[DatasetResponse]:
+        pass
 
     @overload
     def iter_resolve(
@@ -809,7 +820,8 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> Iterator[DatasetResponseV2]: ...
+    ) -> Iterator[DatasetResponseV2]:
+        pass
 
     def iter_resolve(
         self,
@@ -982,7 +994,8 @@ class DatasetClient(_SyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetWithRelationsResponse: ...
+    ) -> DatasetWithRelationsResponse:
+        pass
 
     @overload
     def get(
@@ -993,7 +1006,8 @@ class DatasetClient(_SyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetWithRelationsResponseV2: ...
+    ) -> DatasetWithRelationsResponseV2:
+        pass
 
     def get(
         self,
@@ -1029,7 +1043,8 @@ class DatasetClient(_SyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetResponse: ...
+    ) -> DatasetResponse:
+        pass
 
     @overload
     def create(
@@ -1037,7 +1052,8 @@ class DatasetClient(_SyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetResponseV2: ...
+    ) -> DatasetResponseV2:
+        pass
 
     def create(
         self,
@@ -1059,7 +1075,8 @@ class DatasetClient(_SyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetResponse: ...
+    ) -> DatasetResponse:
+        pass
 
     @overload
     def update(
@@ -1068,7 +1085,8 @@ class DatasetClient(_SyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetResponseV2: ...
+    ) -> DatasetResponseV2:
+        pass
 
     def update(
         self,
@@ -1110,7 +1128,8 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]: ...
+    ) -> CursorPaginatedResponse[DatasetWithRelationsResponse]:
+        pass
 
     @overload
     async def list(
@@ -1131,7 +1150,8 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         include_total: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]: ...
+    ) -> CursorPaginatedResponse[DatasetWithRelationsResponseV2]:
+        pass
 
     async def list(
         self,
@@ -1208,7 +1228,8 @@ class AsyncDatasetClient(_AsyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> AsyncIterator[DatasetWithRelationsResponse]: ...
+    ) -> AsyncIterator[DatasetWithRelationsResponse]:
+        pass
 
     @overload
     def iter_all(
@@ -1226,7 +1247,8 @@ class AsyncDatasetClient(_AsyncBase):
         sort: DatasetListSortOption | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> AsyncIterator[DatasetWithRelationsResponseV2]: ...
+    ) -> AsyncIterator[DatasetWithRelationsResponseV2]:
+        pass
 
     async def iter_all(
         self,
@@ -1307,7 +1329,8 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetSearchPage: ...
+    ) -> DatasetSearchPage:
+        pass
 
     @overload
     async def search(
@@ -1339,7 +1362,8 @@ class AsyncDatasetClient(_AsyncBase):
         limit: int = ...,
         hydrate: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetSearchPageV2: ...
+    ) -> DatasetSearchPageV2:
+        pass
 
     async def search(
         self,
@@ -1424,7 +1448,8 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         shape: Literal[DatasetShape.v1] = ...,
         **kwargs: object,
-    ) -> AsyncIterator[DatasetResponse | DatasetSearchHit]: ...
+    ) -> AsyncIterator[DatasetResponse | DatasetSearchHit]:
+        pass
 
     @overload
     def iter_search(
@@ -1432,7 +1457,8 @@ class AsyncDatasetClient(_AsyncBase):
         *,
         shape: Literal[DatasetShape.v2],
         **kwargs: object,
-    ) -> AsyncIterator[DatasetResponseV2 | DatasetSearchHit]: ...
+    ) -> AsyncIterator[DatasetResponseV2 | DatasetSearchHit]:
+        pass
 
     async def iter_search(
         self,
@@ -1468,7 +1494,8 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetSearchResponse[DatasetResponse]: ...
+    ) -> DatasetSearchResponse[DatasetResponse]:
+        pass
 
     @overload
     async def resolve(
@@ -1481,7 +1508,8 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetSearchResponse[DatasetResponseV2]: ...
+    ) -> DatasetSearchResponse[DatasetResponseV2]:
+        pass
 
     async def resolve(
         self,
@@ -1539,7 +1567,8 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> AsyncIterator[DatasetResponse]: ...
+    ) -> AsyncIterator[DatasetResponse]:
+        pass
 
     @overload
     def iter_resolve(
@@ -1551,7 +1580,8 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> AsyncIterator[DatasetResponseV2]: ...
+    ) -> AsyncIterator[DatasetResponseV2]:
+        pass
 
     async def iter_resolve(
         self,
@@ -1727,7 +1757,8 @@ class AsyncDatasetClient(_AsyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetWithRelationsResponse: ...
+    ) -> DatasetWithRelationsResponse:
+        pass
 
     @overload
     async def get(
@@ -1738,7 +1769,8 @@ class AsyncDatasetClient(_AsyncBase):
         include_lineage: bool = ...,
         include_collections: bool = ...,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetWithRelationsResponseV2: ...
+    ) -> DatasetWithRelationsResponseV2:
+        pass
 
     async def get(
         self,
@@ -1774,7 +1806,8 @@ class AsyncDatasetClient(_AsyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetResponse: ...
+    ) -> DatasetResponse:
+        pass
 
     @overload
     async def create(
@@ -1782,7 +1815,8 @@ class AsyncDatasetClient(_AsyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetResponseV2: ...
+    ) -> DatasetResponseV2:
+        pass
 
     async def create(
         self,
@@ -1804,7 +1838,8 @@ class AsyncDatasetClient(_AsyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v1] = ...,
-    ) -> DatasetResponse: ...
+    ) -> DatasetResponse:
+        pass
 
     @overload
     async def update(
@@ -1813,7 +1848,8 @@ class AsyncDatasetClient(_AsyncBase):
         dataset: DatasetRequest,
         *,
         shape: Literal[DatasetShape.v2],
-    ) -> DatasetResponseV2: ...
+    ) -> DatasetResponseV2:
+        pass
 
     async def update(
         self,
