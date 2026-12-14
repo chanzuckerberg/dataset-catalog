@@ -11,12 +11,14 @@ from catalog_client.models.asset import (
     StoragePlatform,
 )
 from catalog_client.models.dataset import (
+    _SECTION_FIELDS,
     AuditLogEventType,
     DatasetAuditLogResponse,
     DatasetModality,
     DatasetRef,
     DatasetRequest,
     DatasetResponse,
+    DatasetResponseV2,
     DatasetType,
     RecordStatus,
 )
@@ -283,3 +285,24 @@ def test_request_record_status_rejects_tombstoned():
 
 def test_request_record_status_is_omitted_when_unset():
     assert "record_status" not in _minimal_create().model_dump(exclude_unset=True)
+
+
+def test_every_response_field_is_always_returned_or_in_exactly_one_section():
+    """A new response field has to be placed in a section, as it is on the API."""
+    always = {
+        "id",
+        "canonical_id",
+        "version",
+        "project",
+        "is_latest",
+        "record_status",
+        "location_access",
+        "record_version",
+        "created_at",
+        "last_modified_at",
+        "tombstoned",
+    }
+    fields = set(DatasetResponse.model_fields) | set(DatasetResponseV2.model_fields)
+    for name in fields - always:
+        owners = [s for s, names in _SECTION_FIELDS.items() if name in names]
+        assert len(owners) == 1, (name, owners)

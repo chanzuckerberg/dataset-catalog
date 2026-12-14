@@ -1,7 +1,7 @@
 """Dataset sub-client (sync and async)."""
 
 import datetime
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Collection, Iterator
 from typing import Literal, overload
 
 from catalog_client.client._base import _AsyncBase, _SyncBase
@@ -26,11 +26,13 @@ from catalog_client.models.dataset import (
     DatasetSearchPage,
     DatasetSearchPageV2,
     DatasetSearchResponse,
+    DatasetSection,
     DatasetShape,
     DatasetSortOption,
     DatasetType,
     DatasetWithRelationsResponse,
     DatasetWithRelationsResponseV2,
+    projected_response_model,
 )
 from catalog_client.models.instance import (
     DatasetInstanceListResponse,
@@ -274,6 +276,36 @@ def _build_resolve_params(
     return params
 
 
+# The section only one shape carries; the server answers the other shape with a 422.
+_SHAPE_ONLY_SECTIONS = {
+    DatasetSection.locations: DatasetShape.v1,
+    DatasetSection.instances: DatasetShape.v2,
+}
+
+
+def _resolve_sections(
+    fields: Collection[DatasetSection] | None, shape: DatasetShape
+) -> frozenset[DatasetSection] | None:
+    if fields is None:
+        return None
+    sections = frozenset(DatasetSection(f) for f in fields)
+    if not sections:
+        raise CatalogUsageError(
+            "datasets.resolve(): fields must name at least one section, or be None for the full record"
+        )
+    for section in sections:
+        only = _SHAPE_ONLY_SECTIONS.get(section)
+        if only is not None and only is not DatasetShape(shape):
+            raise CatalogUsageError(
+                f"datasets.resolve(): fields={section.value!r} needs shape={only.value!r}"
+            )
+    return sections
+
+
+def _fields_params(sections: frozenset[DatasetSection] | None) -> dict:
+    return {} if sections is None else {"fields": sorted(s.value for s in sections)}
+
+
 def _build_history_params(
     actor: str | None,
     event_type: AuditLogEventType | None,
@@ -333,13 +365,14 @@ def _list_page_model(
 
 
 def _resolve_page_model(
-    shape: DatasetShape,
+    shape: DatasetShape, sections: frozenset[DatasetSection] | None = None
 ) -> type[
     DatasetSearchResponse[DatasetResponse] | DatasetSearchResponse[DatasetResponseV2]
 ]:
-    if shape is DatasetShape.v2:
-        return DatasetSearchResponse[DatasetResponseV2]
-    return DatasetSearchResponse[DatasetResponse]
+    model = _dataset_model(shape)
+    if sections is not None:
+        model = projected_response_model(model, sections)
+    return DatasetSearchResponse[model]  # type: ignore[valid-type]
 
 
 def _dataset_with_relations_model(
@@ -734,6 +767,7 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
+        fields: Collection[DatasetSection] | None = ...,
     ) -> DatasetSearchResponse[DatasetResponse]:
         pass
 
@@ -748,6 +782,7 @@ class DatasetClient(_SyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
+        fields: Collection[DatasetSection] | None = ...,
     ) -> DatasetSearchResponse[DatasetResponseV2]:
         pass
 
@@ -761,6 +796,7 @@ class DatasetClient(_SyncBase):
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
+        fields: Collection[DatasetSection] | None = None,
     ) -> (
         DatasetSearchResponse[DatasetResponse]
         | DatasetSearchResponse[DatasetResponseV2]
@@ -786,16 +822,25 @@ class DatasetClient(_SyncBase):
 
         `shape=DatasetShape.v2` returns `DatasetResponseV2`.
 
+        `fields` asks for only some sections of each record (see
+        `DatasetSection`), which keeps large `metadata` off the wire. A field
+        outside the named sections comes back as None, so read only those
+        sections. `locations` needs `shape=v1` and `instances` needs `shape=v2`.
+
         A deployment predating this route answers `NotFoundError: Dataset
         'resolve' not found` — the path falls through to the by-id route.
         That is a missing endpoint, not an unregistered URI.
         """
+        sections = _resolve_sections(fields, shape)
         params = _build_resolve_params(
             uri, scope, storage_platform, only_latest, cursor, limit
         )
         params.update(_shape_params(shape))
+        params.update(_fields_params(sections))
         response = self._get(f"{_PREFIX}/resolve", params=params)
-        return _resolve_page_model(DatasetShape(shape)).model_validate(response.json())
+        return _resolve_page_model(DatasetShape(shape), sections).model_validate(
+            response.json()
+        )
 
     @overload
     def iter_resolve(
@@ -807,6 +852,7 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
+        fields: Collection[DatasetSection] | None = ...,
     ) -> Iterator[DatasetResponse]:
         pass
 
@@ -820,6 +866,7 @@ class DatasetClient(_SyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
+        fields: Collection[DatasetSection] | None = ...,
     ) -> Iterator[DatasetResponseV2]:
         pass
 
@@ -832,6 +879,7 @@ class DatasetClient(_SyncBase):
         only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
+        fields: Collection[DatasetSection] | None = None,
     ) -> Iterator[DatasetResponse | DatasetResponseV2]:
         """Walk every dataset the URI resolves to, following cursors until exhausted."""
         cursor: str | None = None
@@ -844,6 +892,7 @@ class DatasetClient(_SyncBase):
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
+                fields=fields,
             )
             yield from page.results
             following = _next_cursor(page.next_cursor, cursor, len(page.results))
@@ -1494,6 +1543,7 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
+        fields: Collection[DatasetSection] | None = ...,
     ) -> DatasetSearchResponse[DatasetResponse]:
         pass
 
@@ -1508,6 +1558,7 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
+        fields: Collection[DatasetSection] | None = ...,
     ) -> DatasetSearchResponse[DatasetResponseV2]:
         pass
 
@@ -1521,6 +1572,7 @@ class AsyncDatasetClient(_AsyncBase):
         cursor: str | None = None,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
+        fields: Collection[DatasetSection] | None = None,
     ) -> (
         DatasetSearchResponse[DatasetResponse]
         | DatasetSearchResponse[DatasetResponseV2]
@@ -1546,16 +1598,25 @@ class AsyncDatasetClient(_AsyncBase):
 
         `shape=DatasetShape.v2` returns `DatasetResponseV2`.
 
+        `fields` asks for only some sections of each record (see
+        `DatasetSection`), which keeps large `metadata` off the wire. A field
+        outside the named sections comes back as None, so read only those
+        sections. `locations` needs `shape=v1` and `instances` needs `shape=v2`.
+
         A deployment predating this route answers `NotFoundError: Dataset
         'resolve' not found` — the path falls through to the by-id route.
         That is a missing endpoint, not an unregistered URI.
         """
+        sections = _resolve_sections(fields, shape)
         params = _build_resolve_params(
             uri, scope, storage_platform, only_latest, cursor, limit
         )
         params.update(_shape_params(shape))
+        params.update(_fields_params(sections))
         response = await self._get(f"{_PREFIX}/resolve", params=params)
-        return _resolve_page_model(DatasetShape(shape)).model_validate(response.json())
+        return _resolve_page_model(DatasetShape(shape), sections).model_validate(
+            response.json()
+        )
 
     @overload
     def iter_resolve(
@@ -1567,6 +1628,7 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v1] = ...,
+        fields: Collection[DatasetSection] | None = ...,
     ) -> AsyncIterator[DatasetResponse]:
         pass
 
@@ -1580,6 +1642,7 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = ...,
         limit: int = ...,
         shape: Literal[DatasetShape.v2],
+        fields: Collection[DatasetSection] | None = ...,
     ) -> AsyncIterator[DatasetResponseV2]:
         pass
 
@@ -1592,6 +1655,7 @@ class AsyncDatasetClient(_AsyncBase):
         only_latest: bool = False,
         limit: int = 50,
         shape: DatasetShape = DatasetShape.v1,
+        fields: Collection[DatasetSection] | None = None,
     ) -> AsyncIterator[DatasetResponse | DatasetResponseV2]:
         """Walk every dataset the URI resolves to, following cursors until exhausted."""
         cursor: str | None = None
@@ -1604,6 +1668,7 @@ class AsyncDatasetClient(_AsyncBase):
                 cursor=cursor,
                 limit=limit,
                 shape=shape,
+                fields=fields,
             )
             for result in page.results:
                 yield result
