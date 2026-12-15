@@ -40,6 +40,7 @@ from catalog_client.models.dataset import (
     DatasetResponseV2,
     DatasetSearchHit,
     DatasetSearchResponse,
+    DatasetSection,
     DatasetShape,
     DatasetType,
     DatasetWithRelationsResponse,
@@ -1085,6 +1086,103 @@ def test_resolve_shape_v2_parses_v2_records(httpx_mock: HTTPXMock):
     page = _sync_client().resolve("s3://bkt/ds/a.h5ad", shape=DatasetShape.v2)
     assert isinstance(page.results[0], DatasetResponseV2)
     assert httpx_mock.get_request().url.params["shape"] == "v2"
+
+
+# What the API returns whatever `fields` names (its DATASET_ALWAYS_FIELDS).
+ALWAYS_RETURNED = {
+    "id",
+    "canonical_id",
+    "version",
+    "project",
+    "is_latest",
+    "record_status",
+    "location_access",
+    "record_version",
+    "created_at",
+    "last_modified_at",
+    "tombstoned",
+}
+
+
+def _projected(record: dict, *kept: str) -> dict:
+    return {k: v for k, v in record.items() if k in ALWAYS_RETURNED | set(kept)}
+
+
+def test_resolve_fields_sends_each_section_and_parses_the_projection(
+    httpx_mock: HTTPXMock,
+):
+    httpx_mock.add_response(
+        json={
+            "total": 1,
+            "limit": 50,
+            "results": [_projected(DATASET_V2, "instances", "governance")],
+        }
+    )
+    page = _sync_client().resolve(
+        "s3://bkt/",
+        shape=DatasetShape.v2,
+        fields=[DatasetSection.instances, DatasetSection.governance],
+    )
+    assert httpx_mock.get_request().url.params.get_list("fields") == [
+        "governance",
+        "instances",
+    ]
+    full = DatasetResponseV2.model_validate(DATASET_V2)
+    record = page.results[0]
+    assert isinstance(record, DatasetResponseV2)
+    assert record.instances == full.instances
+    assert record.governance == full.governance
+    assert record.id == full.id
+    assert (record.name, record.modality, record.metadata) == (None, None, None)
+
+
+def test_resolve_without_fields_still_requires_the_full_record(httpx_mock: HTTPXMock):
+    httpx_mock.add_response(
+        json={"total": 1, "limit": 50, "results": [_projected(DATASET_V2, "instances")]}
+    )
+    with pytest.raises(PydanticValidationError):
+        _sync_client().resolve("s3://bkt/", shape=DatasetShape.v2)
+    assert "fields" not in httpx_mock.get_request().url.params
+
+
+@pytest.mark.parametrize(
+    ("shape", "section"),
+    [
+        (DatasetShape.v1, DatasetSection.instances),
+        (DatasetShape.v2, DatasetSection.locations),
+    ],
+)
+def test_resolve_rejects_a_section_the_shape_lacks(shape, section):
+    with pytest.raises(CatalogUsageError, match=section.value):
+        _sync_client().resolve("s3://bkt/", shape=shape, fields=[section])
+
+
+def test_resolve_rejects_empty_fields():
+    with pytest.raises(CatalogUsageError, match="at least one section"):
+        _sync_client().resolve("s3://bkt/", fields=[])
+
+
+async def test_async_iter_resolve_sends_fields_on_every_page(httpx_mock: HTTPXMock):
+    projected = _projected(DATASET_V2, "instances")
+    httpx_mock.add_response(
+        json={"total": 2, "limit": 1, "results": [projected], "next_cursor": "c"}
+    )
+    httpx_mock.add_response(json={"total": 2, "limit": 1, "results": [projected]})
+    async with _async_client() as client:
+        results = [
+            r
+            async for r in client.iter_resolve(
+                "s3://bkt/",
+                shape=DatasetShape.v2,
+                limit=1,
+                fields=[DatasetSection.instances],
+            )
+        ]
+    assert [r.governance for r in results] == [None, None]
+    assert all(
+        r.url.params.get_list("fields") == ["instances"]
+        for r in httpx_mock.get_requests()
+    )
 
 
 def test_create_and_update_shape_v2_return_v2(httpx_mock: HTTPXMock):

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import datetime
 import enum
+import functools
 import warnings
-from typing import TYPE_CHECKING, Generic, Literal, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, Literal, NamedTuple, TypeVar, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator
 
 from catalog_client.models.asset import DataAssetRequest, DataAssetResponse
 from catalog_client.models.governance import (
@@ -79,6 +80,23 @@ class DatasetShape(str, enum.Enum):
 
     v1 = "v1"
     v2 = "v2"
+
+
+class DatasetSection(str, enum.Enum):
+    """A part of a dataset record that `resolve(fields=...)` can ask for.
+
+    Identifying and bookkeeping fields (`id`, `canonical_id`, `version`,
+    `project`, `is_latest`, `record_status`, `location_access`,
+    `record_version`, `created_at`, `last_modified_at`, `tombstoned`) are
+    always returned. `locations` is the v1 section and `instances` the v2 one.
+    """
+
+    locations = "locations"
+    instances = "instances"
+    governance = "governance"
+    data_quality = "data_quality"
+    metadata = "metadata"
+    descriptors = "descriptors"
 
 
 class DatasetSortOption(str, enum.Enum):
@@ -266,6 +284,63 @@ class DatasetResponseV2(_DatasetResponseBase):
         default_factory=list,
         description="Every live copy of the dataset, primary first, each with its locations",
     )
+
+
+# Mirrors the API's DATASET_SECTION_FIELDS, so a projected record leaves out exactly what the server omits.
+_SECTION_FIELDS: dict[DatasetSection, frozenset[str]] = {
+    DatasetSection.locations: frozenset({"locations"}),
+    DatasetSection.instances: frozenset({"instances"}),
+    DatasetSection.governance: frozenset({"governance"}),
+    DatasetSection.data_quality: frozenset({"data_quality"}),
+    DatasetSection.metadata: frozenset(
+        {"metadata", "metadata_schema", "record_schema_version"}
+    ),
+    DatasetSection.descriptors: frozenset(
+        {
+            "name",
+            "description",
+            "modality",
+            "dataset_type",
+            "doi",
+            "cross_db_references",
+        }
+    ),
+}
+
+_ResponseT = TypeVar("_ResponseT", bound=_DatasetResponseBase)
+
+
+@functools.cache
+def projected_response_model(
+    model: type[_ResponseT], sections: frozenset[DatasetSection]
+) -> type[_ResponseT]:
+    """`model` with every field outside `sections` made optional and defaulting to None.
+
+    Parameters
+    ----------
+    model
+        `DatasetResponse` or `DatasetResponseV2`.
+    sections
+        The sections the request named in `fields`.
+
+    Returns
+    -------
+    type
+        A cached subclass of `model` that validates a record the server
+        projected onto `sections`; the omitted fields read as None.
+    """
+    omitted = frozenset().union(
+        *(
+            fields
+            for section, fields in _SECTION_FIELDS.items()
+            if section not in sections
+        )
+    )
+    overrides: dict[str, Any] = {
+        name: (Any, None) for name in omitted if name in model.model_fields
+    }
+    projected = create_model(f"{model.__name__}Projection", __base__=model, **overrides)
+    return cast("type[_ResponseT]", projected)
 
 
 class _DatasetRelations(BaseModel):
