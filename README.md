@@ -38,7 +38,7 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 | `script-writer` | agent | Writes or changes a registration script from the template and dry-runs it against a dev or staging catalog. |
 | `metadata-reviewer` | agent | Read-only review of a draft record; returns blocking issues and warnings. |
 | `registration-debugger` | agent | Diagnoses a failed registration and proposes a fix. |
-| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, auto-approves read-only catalog commands (the `catalog` CLI and the bundled `find_catalog.py`), and rate-limits those reads (20 per minute by default) so a loop cannot flood the catalog. After writes: lints generated scripts against the pipeline-safety rules. |
+| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, auto-approves read-only catalog commands (the `catalog` CLI's read subcommands and the plugin's own bundled read scripts, only when that is the program being run — a command that merely mentions one still asks), and rate-limits those reads (20 per minute by default) so a loop cannot flood the catalog. After writes: lints generated scripts against the pipeline-safety rules. |
 
 ### Commands
 

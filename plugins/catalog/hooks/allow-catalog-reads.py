@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """PreToolUse hook: auto-approve read-only Scientific Dataset Catalog commands.
 
-Enabled with the `catalog` plugin. Emits an "allow" decision only for
-unambiguous catalog GET/read commands (the bundled `check_auth.py`,
-`check_env.py`, `validate_record.py`, and `find_catalog.py`, the `catalog` CLI
-reads including `catalog checksum`, and the stdlib `urllib` REST GETs
-that send the token as the `X-catalog-api-token` header to a catalog host). For
-everything else — including registration scripts, any HTTP mutation, and any
-request to a non-catalog host — it stays silent and defers to Claude's normal
-permission flow. A hook "allow" never overrides a user's explicit
-deny/ask rule.
+Enabled with the `catalog` plugin. Emits an "allow" decision only for a single
+command whose program is a catalog read: `catalog <read subcommand>` (including
+`catalog checksum`), `python3 <this plugin>/scripts/{check_auth,check_env,
+validate_record,find_catalog}.py`, or `python3 -c` stdlib `urllib` GETs that
+send the token as the `X-catalog-api-token` header to a catalog host. The
+program is the first word of the command; nothing may precede it. For
+everything else — including registration scripts, any HTTP mutation, any
+request to a non-catalog host, and any command that only mentions a read — it
+stays silent and defers to Claude's normal permission flow. A hook "allow"
+never overrides a user's explicit deny/ask rule.
 
 Reads that hit the network are also metered through a soft budget kept in
 ${CLAUDE_PLUGIN_DATA}/read_budget.json (CATALOG_READ_BURST reads per
@@ -22,9 +23,11 @@ import json
 import math
 import os
 import re
+import shlex
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 try:
     data = json.load(sys.stdin)
@@ -74,31 +77,87 @@ foreign_url = any(
     for host in re.findall(r"https?://([^\s'\"/]*)", cmd)
 )
 
+# Decide on what is executed, never on a substring: `rm -rf x scripts/check_auth.py`
+# or `curl … # catalog search` must not ride on a read pattern. A command that
+# does not split cleanly, or puts anything (a VAR=value prefix, `env`, a wrapper)
+# before the program, defers.
+try:
+    argv = shlex.split(cmd)
+except ValueError:
+    sys.exit(0)
+
+PLUGIN_SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+BUNDLED_READS = {
+    "check_auth.py",
+    "check_env.py",
+    "validate_record.py",
+    "find_catalog.py",
+}
+CLI_READS = {
+    "search",
+    "get",
+    "list",
+    "facets",
+    "lineage",
+    "resolve",
+    "history",
+    "instances",
+}
+COLLECTION_READS = {"list", "get", "entries", "parents"}
+PYTHON = re.compile(r"(?:(?:.*/)?\.venv/bin/)?python3?(?:\.\d+)?")
+
+
+def is_catalog(program: str) -> bool:
+    return re.fullmatch(r"(?:(?:.*/)?\.venv/bin/)?catalog", program) is not None
+
+
+def bundled_script(arg: str) -> str | None:
+    """The script's name when `arg` is this plugin's own scripts/<read script>.py."""
+    for root_var in ("${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"):
+        if arg.startswith(root_var + "/"):
+            arg = str(PLUGIN_SCRIPTS.parent) + arg[len(root_var) :]
+    if "$" in arg or not arg.startswith("/"):
+        return None
+    path = Path(os.path.normpath(arg))
+    if path.parent == PLUGIN_SCRIPTS and path.name in BUNDLED_READS:
+        return path.name
+    return None
+
+
+program, args = (argv[0], argv[1:]) if argv else ("", [])
+script = bundled_script(args[0]) if PYTHON.fullmatch(program) and args else None
+cli_read = (
+    is_catalog(program)
+    and bool(args)
+    and (
+        args[0] in CLI_READS
+        # collections is a resource with mutating subcommands; allow only its reads.
+        or (args[0] == "collections" and len(args) > 1 and args[1] in COLLECTION_READS)
+    )
+)
+# stdlib REST GET against the catalog. Require the sanctioned read signature:
+# the token sent as the X-catalog-api-token *header* (exfiltration puts it in the
+# URL instead), no mutation, and no URL literal to a non-catalog host.
+inline_read = (
+    PYTHON.fullmatch(program) is not None
+    and len(args) == 2
+    and args[0] == "-c"
+    and "urlopen" in args[1]
+    and "X-catalog-api-token" in args[1]
+    and not foreign_url
+)
+
 # Network reads, metered by the budget below. `catalog checksum` / `--version`,
 # `find_catalog.py --help`, and the other bundled scripts are local or one-off.
 network_reads = (
-    re.search(
-        r"\bcatalog\s+(search|get|list|facets|lineage|resolve|history|instances)\b",
-        cmd,
-    )
-    # collections is a resource with mutating subcommands; allow only its reads.
-    or re.search(r"\bcatalog\s+collections\s+(list|get|entries|parents)\b", cmd)
-    or (
-        re.search(r"scripts/find_catalog\.py\b", cmd)
-        and not re.search(r"\s(-h|--help)(\s|$)", cmd)
-    )
-    # stdlib REST GET against the catalog. Require the sanctioned read signature:
-    # the token sent as the X-catalog-api-token *header* (exfiltration puts it in
-    # the URL instead), no mutation, and no URL literal to a non-catalog host.
-    or ("urlopen" in cmd and "X-catalog-api-token" in cmd and not foreign_url)
+    cli_read
+    or inline_read
+    or (script == "find_catalog.py" and not {"-h", "--help"} & set(args))
 )
 reads = (
     network_reads
-    or re.search(r"\bcatalog\s+(checksum|--version)\b", cmd)
-    # bundled read-only scripts, anchored to the scripts/ dir (not a bare filename).
-    or re.search(
-        r"scripts/(check_auth|check_env|validate_record|find_catalog)\.py\b", cmd
-    )
+    or (is_catalog(program) and args[:1] in (["checksum"], ["--version"]))
+    or script is not None
 )
 
 
