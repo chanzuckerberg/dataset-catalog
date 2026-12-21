@@ -19,9 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -29,9 +27,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _env import (  # noqa: E402
     TOKEN_VAR,
     URL_VAR,
+    Unreachable,
     catalog_settings,
     client_version,
     env_from_url,
+    fetch,
 )
 
 EXIT_ERROR, EXIT_USAGE, EXIT_AUTH, EXIT_NOT_FOUND, EXIT_SERVER = 1, 2, 3, 4, 5
@@ -137,20 +137,12 @@ def fetch_json(path: str, params: dict | None = None) -> dict:
     target = f"{url}/api/v1/{path}"
     if params:
         target += "?" + encode(params)
-    req = urllib.request.Request(
-        target, headers={"X-catalog-api-token": token, "Accept": "application/json"}
-    )
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        with exc:
-            status, raw = exc.code, exc.read()
-        headers = exc.headers
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise Fail(
-            EXIT_SERVER, f"could not reach {url}: {getattr(exc, 'reason', exc)}"
-        ) from exc
+        status, raw, headers = fetch(target, token, TIMEOUT)
+    except Unreachable as exc:
+        raise Fail(EXIT_SERVER, f"could not reach {url}: {exc}") from exc
+    if status < 300:
+        return json.loads(raw.decode("utf-8"))
     try:
         detail = json.loads(raw.decode("utf-8")).get("detail")
     except (ValueError, AttributeError):

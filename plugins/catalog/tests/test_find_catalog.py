@@ -77,6 +77,7 @@ def page(results, total=None, next_cursor=None, facets=None):
 class FakeResponse:
     def __init__(self, body):
         self.status = 200
+        self.headers = Message()
         self._body = json.dumps(body).encode()
 
     def read(self):
@@ -377,6 +378,19 @@ class WireTest(Base):
             self.assertEqual(code_out, code, status)
             self.assertIn("d", err)
             self.assertNotIn(TOKEN, err)
+
+    def test_errors_never_echo_the_query_string_or_token(self):
+        argv = ("search", "--filter", "cell_line=HIDDEN-LINE", "--q", "private words")
+        failures = [
+            http_error(422, {"detail": "bad"}),
+            urllib.error.URLError("Name or service not known"),
+        ]
+        for failure in failures:
+            with mock.patch.object(fc.urllib.request, "urlopen", side_effect=failure):
+                code, _, err = self.run_main(*argv)
+            self.assertIn(code, (1, 5))
+            for leaked in ("HIDDEN-LINE", "private", "cell_line=", "?", TOKEN):
+                self.assertNotIn(leaked, err.split("\n")[0], failure)
 
     def test_429_outside_walk_waits_once_then_exits_5(self):
         def urlopen(req, timeout):
