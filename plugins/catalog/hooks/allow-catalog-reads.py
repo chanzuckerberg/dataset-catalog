@@ -3,18 +3,28 @@
 
 Enabled with the `catalog` plugin. Emits an "allow" decision only for
 unambiguous catalog GET/read commands (the bundled `check_auth.py`,
-`check_env.py`, and `validate_record.py`, the `catalog` CLI reads including
-`catalog checksum`, and the stdlib `urllib` REST GETs
+`check_env.py`, `validate_record.py`, and `find_catalog.py`, the `catalog` CLI
+reads including `catalog checksum`, and the stdlib `urllib` REST GETs
 that send the token as the `X-catalog-api-token` header to a catalog host). For
 everything else — including registration scripts, any HTTP mutation, and any
 request to a non-catalog host — it stays silent and defers to Claude's normal
 permission flow. A hook "allow" never overrides a user's explicit
 deny/ask rule.
+
+Reads that hit the network are also metered through a soft budget kept in
+${CLAUDE_PLUGIN_DATA}/read_budget.json (CATALOG_READ_BURST reads per
+CATALOG_READ_WINDOW_S seconds, at least CATALOG_READ_MIN_INTERVAL_S apart) so a
+runaway loop cannot hammer the catalog; over budget the hook denies with a
+retry-in hint. No data dir, or any bookkeeping failure, means no budget.
 """
 
 import json
+import math
+import os
 import re
 import sys
+import tempfile
+import time
 
 try:
     data = json.load(sys.stdin)
@@ -64,18 +74,88 @@ foreign_url = any(
     for host in re.findall(r"https?://([^\s'\"/]*)", cmd)
 )
 
-reads = (
-    re.search(r"\bcatalog\s+(search|get|list|facets|lineage|resolve|checksum)\b", cmd)
+# Network reads, metered by the budget below. `catalog checksum` / `--version`,
+# `find_catalog.py --help`, and the other bundled scripts are local or one-off.
+network_reads = (
+    re.search(
+        r"\bcatalog\s+(search|get|list|facets|lineage|resolve|history|instances)\b",
+        cmd,
+    )
     # collections is a resource with mutating subcommands; allow only its reads.
     or re.search(r"\bcatalog\s+collections\s+(list|get|entries|parents)\b", cmd)
-    or re.search(r"\bcatalog\s+--version\b", cmd)
-    # bundled read-only scripts, anchored to the scripts/ dir (not a bare filename).
-    or re.search(r"scripts/(check_auth|check_env|validate_record)\.py\b", cmd)
+    or (
+        re.search(r"scripts/find_catalog\.py\b", cmd)
+        and not re.search(r"\s(-h|--help)(\s|$)", cmd)
+    )
     # stdlib REST GET against the catalog. Require the sanctioned read signature:
     # the token sent as the X-catalog-api-token *header* (exfiltration puts it in
     # the URL instead), no mutation, and no URL literal to a non-catalog host.
     or ("urlopen" in cmd and "X-catalog-api-token" in cmd and not foreign_url)
 )
+reads = (
+    network_reads
+    or re.search(r"\bcatalog\s+(checksum|--version)\b", cmd)
+    # bundled read-only scripts, anchored to the scripts/ dir (not a bare filename).
+    or re.search(
+        r"scripts/(check_auth|check_env|validate_record|find_catalog)\.py\b", cmd
+    )
+)
+
+
+def over_budget() -> str | None:
+    """Record this read in the sliding window; a deny reason when the window is full."""
+    data_dir = os.environ.get("CLAUDE_PLUGIN_DATA")
+    if not data_dir:
+        return None
+    burst = int(os.environ.get("CATALOG_READ_BURST") or 20)
+    window = float(os.environ.get("CATALOG_READ_WINDOW_S") or 60)
+    min_interval = float(os.environ.get("CATALOG_READ_MIN_INTERVAL_S") or 1.0)
+    store = os.path.join(data_dir, "read_budget.json")
+    try:
+        with open(store) as handle:
+            stamps = json.load(handle)
+        stamps = [float(t) for t in stamps] if isinstance(stamps, list) else []
+    except (OSError, ValueError, TypeError):
+        stamps = []
+    now = time.time()
+    if stamps and now - max(stamps) < min_interval:
+        time.sleep(min(min_interval - (now - max(stamps)), min_interval))
+        now = time.time()
+    stamps = sorted(t for t in stamps if now - t < window)
+    if len(stamps) >= burst:
+        retry = math.ceil(stamps[0] + window - now)
+        return (
+            f"catalog read budget: {burst} reads/{window:g}s reached, retry in {retry}s"
+        )
+    stamps.append(now)
+    os.makedirs(data_dir, exist_ok=True)
+    # Concurrent hooks (parallel subagents) each rewrite the file; a lost update
+    # only loosens a soft limit, but a torn file would not parse.
+    fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=".read_budget-")
+    with os.fdopen(fd, "w") as handle:
+        json.dump(stamps, handle)
+    os.replace(tmp, store)
+    return None
+
+
+if reads and not mutates and network_reads:
+    try:
+        reason = over_budget()
+    except Exception:
+        reason = None  # bookkeeping must never block a legitimate read
+    if reason:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+        )
+        sys.exit(0)
 
 if reads and not mutates:
     print(

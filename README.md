@@ -15,7 +15,7 @@ Want to understand dataset metadata structure and relationships?
 → **[Schema Documentation](schema/README.md)**
 
 ### 🤖 **Claude Code Plugin**
-New to the catalog, or registering data from a pipeline? Install the `catalog` plugin for guided onboarding and registration scripts.
+Looking for data, new to the catalog, or registering data from a pipeline? Install the `catalog` plugin for catalog search, guided onboarding and registration scripts.
 → **[Installation](#claude-code-plugin)**
 
 ### 🔧 **Contributing**
@@ -24,7 +24,7 @@ Want to contribute to the codebase?
 
 ## Claude Code Plugin
 
-This repo ships a Claude Code plugin, `catalog`, distributed through the `dataset-catalog` marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json). It helps a scientist with no catalog experience understand the catalog, map their data onto it, write correct metadata, and register data from code that runs in their own pipeline. Claude writes the registration script; you own it and run it. Nothing in the plugin registers data on its own.
+This repo ships a Claude Code plugin, `catalog`, distributed through the `dataset-catalog` marketplace defined in [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json). It helps a scientist find what data exists and understand a record, and helps someone with no catalog experience understand the catalog, map their data onto it, write correct metadata, and register data from code that runs in their own pipeline. Claude writes the registration script; you own it and run it. Nothing in the plugin registers data on its own.
 
 ### What it does
 
@@ -32,16 +32,19 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 | --- | --- | --- |
 | `catalog-docs` | MCP server | The [catalog docs](https://docs.biohub.ai) (Mintlify), installed with the plugin: concepts, field meanings, troubleshooting, auth how-to. Claude looks facts up here. |
 | `catalog-guide` | skill | First-run guide (asks what you want to do, checks your setup, explains the catalog in your terms, gets you to one success in a dev or staging catalog; offered automatically on your first session), the rules that apply to every catalog task, and how to use the docs. |
+| `catalog-find` | skill | Finding and understanding data: maps a question onto the catalog's filter fields, confirms values with a facets pass, answers with a landscape of what exists and a diverse shortlist, shows one record led by what you asked about, and ends every answer with the exact queries it ran and their hit counts. Uses the `catalog` CLI; reads the live API spec so filters the CLI lacks still work over HTTP. `--report` walks a whole filtered slice into files. |
 | `registration-script` | skill | How to produce correct records from code: order of operations, search patterns for duplicates and lineage parents, checksums, governance decisions, the pipeline-safety rules, the script template, and how to read field types and allowed values from the installed client's models. |
+| `dataset-explorer` | agent | Read-only; runs the bounded query loop (or one paced report walk) for `catalog-find` and returns a structured result. |
 | `script-writer` | agent | Writes or changes a registration script from the template and dry-runs it against a dev or staging catalog. |
 | `metadata-reviewer` | agent | Read-only review of a draft record; returns blocking issues and warnings. |
 | `registration-debugger` | agent | Diagnoses a failed registration and proposes a fix. |
-| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, and auto-approves read-only catalog commands. After writes: lints generated scripts against the pipeline-safety rules. |
+| hooks | hooks | Session start: onboarding offer and a readiness check that names the catalog environment and flags problems. Before tool use: blocks a registration run against a production (or unrecognized) URL without a passing dry run against that URL, blocks writing a literal API token into a file, auto-approves read-only catalog commands (the `catalog` CLI and the bundled `find_catalog.py`), and rate-limits those reads (20 per minute by default) so a loop cannot flood the catalog. After writes: lints generated scripts against the pipeline-safety rules. |
 
 ### Commands
 
 | Command | Does |
 | --- | --- |
+| `/catalog:find [--report] [question \| uuid \| path]` | Finds data: a landscape of what exists plus a shortlist, or one record. `--report` walks a filtered slice into `catalog-report/<slug>/` after confirming size and time with you. |
 | `/catalog:onboard` | Starts the onboarding steps in `catalog-guide`. |
 | `/catalog:register [path]` | Asks about your data one question at a time, then has `script-writer` produce a script and dry-run it against a dev or staging catalog. |
 | `/catalog:debug [error]` | Hands a failure to `registration-debugger`. |
@@ -51,10 +54,21 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 
 - Python 3.11+ (`python3` on your `PATH`; the plugin's own scripts need nothing else).
 - Access to the catalog docs MCP (`https://docs.biohub.ai/authed/mcp`); it requires login, so authenticate it from `/mcp` on first use. Without it (for example on an HPC node with no internet) the plugin still works and points you to the docs URL.
-- For registration scripts and the `catalog` CLI: `catalog-client` 1.3.0 or newer, installed from a release tag (the `registration-script` skill has the steps).
+- For registration scripts and the `catalog` CLI: `catalog-client` 1.3.0 or newer, installed from a release tag (the `registration-script` skill has the steps). Without it, `/catalog:find` still works through a bundled stdlib script (search, facets, get, resolve) and tells you how to install the CLI for lineage, instances and history.
 - `CATALOG_API_URL` and `CATALOG_API_TOKEN` exported from your shell init file (never typed into chat, never in Claude Code `settings.json`); see the [catalog docs](https://docs.biohub.ai) auth pages for how to store the token. It is the same pair the `catalog` CLI and SDK read, and whatever catalog it names is the one used: there is no default. The environment (`dev`, `staging`, or `prod`) is read from the URL's host; a host naming none is treated as production. Start with a dev or staging URL. Variable names are in [`.env.example`](.env.example).
 
 Issue tokens at `<catalog URL>/tokens` in a logged-in browser.
+
+### Reports and read limits
+
+`/catalog:find --report …` walks every record of a filtered slice into `catalog-report/<slug>/<slice>.jsonl` (gitignored) and writes `REPORT.md` beside them. Large slices are split by project, modality or dataset type and walked by up to four agents at once (a fixed limit), each paced at one 500-row page per second. These limits are environment variables, all optional (see [`.env.example`](.env.example)):
+
+| Variable | Default | Governs |
+| --- | --- | --- |
+| `CATALOG_READ_BURST` / `CATALOG_READ_WINDOW_S` | `20` / `60` | Reads the hook allows per window before it denies with "retry in Ns". |
+| `CATALOG_READ_MIN_INTERVAL_S` | `1.0` | Minimum spacing between two allowed reads. |
+| `CATALOG_READ_PAGE_INTERVAL_S` | `1.0` | Pause between pages inside a report walk. |
+| `CATALOG_REPORT_FANOUT_ROWS` | `5000` | Slice size above which a report is split across agents. |
 
 ### Install
 

@@ -36,6 +36,9 @@ htmlcov/
 # OS
 .DS_Store
 
+# Catalog report walks written by /catalog:find --report
+catalog-report/
+
 # Local environment (see .env.example)
 .env
 .env.*
