@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.4.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-plugin-v1.3.0...catalog-plugin-v1.4.0) (2026-12-22)
+
+
+### Features
+
+* **plugin:** add catalog-find skill, explorer agent and find script ([#119](https://github.com/chanzuckerberg/dataset-catalog/issues/119)) ([2f5fe7e](https://github.com/chanzuckerberg/dataset-catalog/commit/2f5fe7e2b89964b1f87518ef25bf61be36e03c11))
+* **plugin:** add structured discover to catalog-find with preferences ([#120](https://github.com/chanzuckerberg/dataset-catalog/issues/120)) ([466eab1](https://github.com/chanzuckerberg/dataset-catalog/commit/466eab1644221b1a8e2bcca59cfc640fa6624157))
+
 ## [1.3.0](https://github.com/chanzuckerberg/dataset-catalog/compare/catalog-plugin-v1.2.0...catalog-plugin-v1.3.0) (2026-11-17)
 
 
