@@ -5,7 +5,8 @@ Fallback when catalog-client is not installed, gap-filler for API query params
 the `catalog` CLI has no flag for (`--filter KEY=VALUE`), and the paced walker
 behind full reports (`search --all --out`). Mirrors the `catalog` CLI's flags
 and exit codes (1 error, 2 usage, 3 auth, 4 not found, 5 server); `--help`
-works offline. Uses CATALOG_API_URL and CATALOG_API_TOKEN; always prints JSON.
+and discover --dry-run work offline. Uses CATALOG_API_URL and CATALOG_API_TOKEN
+for live reads. Output defaults to JSON.
 """
 
 from __future__ import annotations
@@ -367,7 +368,180 @@ def render_table(page: dict, params: dict, per_group: int, max_rows: int) -> str
     return "\n".join(lines)
 
 
+def display_value(value: object) -> str:
+    if isinstance(value, list):
+        values = list(dict.fromkeys(value))
+        shown = ", ".join(display_value(v) for v in values[:2])
+        return shown + (f" +{len(values) - 2}" if len(values) > 2 else "")
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    text = " ".join(str(value).split())
+    return re.sub(r"([\\|\[\]`*_<>])", r"\\\1", text)
+
+
+def discovery_row(hit: dict, base_url: str, prefer: dict) -> list[str]:
+    record_id = urllib.parse.quote(hit["id"], safe="")
+    name = display_value(hit.get("name") or hit["id"])
+    title = f"[{name}]({base_url}/search?dataset={record_id})"
+    if hit.get("project"):
+        title += f" · {display_value(hit['project'])}"
+    if hit.get("version"):
+        title += f" · v{display_value(hit['version'])}"
+    if hit.get("is_latest") is False:
+        title += " (older)"
+
+    sample = [hit.get(k) for k in ("organism", "tissue", "disease")]
+    data = [hit.get("assay") or hit.get("sub_modality") or hit.get("modality")]
+    if hit.get("cell_count") is not None:
+        count = hit["cell_count"]
+        data.append(f"{count:,} {'cell' if count == 1 else 'cells'}")
+    data.append(hit.get("file_format"))
+
+    def details(parts: list) -> str:
+        return " · ".join(display_value(v) for v in parts if v) or "—"
+
+    row = [title, details(sample), details(data)]
+    if prefer:
+        matches = preference_matches(hit, prefer)
+        row.append(
+            " · ".join(
+                f"combined = {display_value(prefer[k])}"
+                if k == "is_combined"
+                else display_value(prefer[k])
+                for k in matches
+            )
+            or "—"
+        )
+    return row
+
+
+def render_discovery(page: dict, query: dict, prefer: dict, max_rows: int) -> str:
+    hits = page["results"]
+    rows, _, _ = shortlist(hits, TABLE_PER_GROUP, max_rows)
+    total = page["total"]
+    summary = (
+        f"**{total:,} {'match' if total == 1 else 'matches'}**"
+        if total
+        else "**No matches**"
+    )
+    if rows:
+        summary += f" · {len(rows)} shown"
+        if total > len(hits):
+            summary += f" from the first {len(hits)}"
+    summary += " · Latest versions" if query.get("is_latest") else " · All versions"
+    lines = [summary]
+    for label, fields in (("Search", query), ("Preferred", prefer)):
+        terms = [
+            f"{'keywords' if k == 'q' else k.replace('_', ' ')} = {display_value(v)}"
+            for k, v in fields.items()
+            if k != "is_latest"
+        ]
+        if terms:
+            lines.append(f"**{label}**  " + " · ".join(terms))
+    if not rows:
+        lines.append(
+            "Try a broader keyword or check the filter values in this catalog."
+        )
+        return "\n\n".join(lines)
+
+    base_url, _ = settings()
+    columns = ["Dataset", "Sample", "Data"]
+    if prefer:
+        columns.append("Preferences met")
+    table = [columns, ["---"] * len(columns)]
+    table.extend(discovery_row(hit, base_url, prefer) for hit in rows)
+    lines.append("\n".join("| " + " | ".join(row) + " |" for row in table))
+    return "\n\n".join(lines)
+
+
 # ----------------------------------------------------------------- commands
+
+
+def unique_keys(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise Fail(EXIT_USAGE, f"duplicate query key: {key}")
+        result[key] = value
+    return result
+
+
+def discovery_plan(raw: str) -> tuple[dict, dict]:
+    try:
+        plan = json.loads(raw, object_pairs_hook=unique_keys)
+    except (ValueError, RecursionError) as exc:
+        raise Fail(EXIT_USAGE, f"invalid query JSON: {exc}") from exc
+
+    if not isinstance(plan, dict) or plan.keys() - {"filters", "prefer", "q"}:
+        raise Fail(EXIT_USAGE, "expected an object with only filters, prefer and q")
+    filters, prefer = plan.get("filters", {}), plan.get("prefer", {})
+    allowed = {*FILTER_FLAGS, "cell_line", "cohort", "is_combined"}
+    choices = {
+        "dataset_type": ("raw", "processed", "analysis"),
+        "observation_unit": ("single_cell", "single_nucleus", "pseudobulk", "bulk"),
+    }
+    for kind, fields in (("filters", filters), ("prefer", prefer)):
+        if not isinstance(fields, dict):
+            raise Fail(EXIT_USAGE, f"{kind} must be an object")
+        for field, value in fields.items():
+            if field not in allowed or (kind == "prefer" and field == "uri_prefix"):
+                raise Fail(EXIT_USAGE, f"unsupported {kind} field: {field}")
+            if field == "is_combined":
+                if not isinstance(value, bool):
+                    raise Fail(EXIT_USAGE, "is_combined must be a JSON boolean")
+            elif not isinstance(value, str) or not value.strip():
+                raise Fail(EXIT_USAGE, f"{field} must be a nonempty string")
+            if field in choices and value not in choices[field]:
+                raise Fail(EXIT_USAGE, f"{field} must be one of {choices[field]}")
+            if field == "file_format":
+                fields[field] = value.lower()
+
+    if filters.keys() & prefer.keys():
+        raise Fail(EXIT_USAGE, "a field cannot be both required and preferred")
+    if "q" in plan:
+        if not isinstance(plan["q"], str) or not plan["q"].strip():
+            raise Fail(EXIT_USAGE, "q must be a nonempty string")
+        filters["q"] = plan["q"].strip()
+    if not filters:
+        raise Fail(EXIT_USAGE, "discovery requires filters or q")
+    return filters, prefer
+
+
+def preference_matches(hit: dict, prefer: dict) -> list[str]:
+    matches = []
+    for field, wanted in prefer.items():
+        value = hit.get(field)
+        if value == wanted or (isinstance(value, list) and wanted in value):
+            matches.append(field)
+    return matches
+
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    query, prefer = discovery_plan(args.query_json)
+    if not args.all_versions:
+        query["is_latest"] = True
+    plan = {"query": query, "prefer": prefer}
+    if args.dry_run:
+        dump(plan)
+        return 0
+
+    fields = [*TABLE_FIELDS, *prefer]
+    if args.output == "table":
+        fields.extend(["disease", "cell_count", "file_format"])
+    params = {
+        **query,
+        "sort": "relevance",
+        "limit": SINGLE_PAGE_MAX,
+        "fields": list(dict.fromkeys(fields)),
+    }
+    page = request("datasets/search/", params)
+    if prefer:
+        page["results"].sort(key=lambda hit: -len(preference_matches(hit, prefer)))
+    if args.output == "table":
+        print(render_discovery(page, query, prefer, args.max_rows))
+    else:
+        dump({**plan, **page})
+    return 0
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -659,10 +833,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         choices=["json", "table"],
         default="json",
-        help="json (default); search also takes table",
+        help="json (default); search and discover also take table",
     )
     sub = parser.add_subparsers(dest="command", required=True)
     interval_default = float(os.environ.get("CATALOG_READ_PAGE_INTERVAL_S", "1.0"))
+
+    p = sub.add_parser("discover", help="run one structured discovery query")
+    add_output(p, table=True)
+    p.add_argument(
+        "--query-json", required=True, help="JSON object with filters, q and prefer"
+    )
+    p.add_argument(
+        "--dry-run", action="store_true", help="validate and print the plan offline"
+    )
+    p.add_argument(
+        "--all-versions", action="store_true", help="include non-latest versions"
+    )
+    p.add_argument(
+        "--max-rows",
+        type=int,
+        choices=range(1, TABLE_MAX_ROWS + 1),
+        metavar="N",
+        default=5,
+        help=f"-o table: show 1 to {TABLE_MAX_ROWS} rows (default 5)",
+    )
+    p.set_defaults(func=cmd_discover)
 
     p = sub.add_parser("search", help="full-text + faceted dataset search")
     add_output(p, table=True)

@@ -140,8 +140,8 @@ sent only as the `X-catalog-api-token` header. Plugin hooks auto-approve these r
   the records `resolve` returns.
 - **Lineage parents:** find the parent's UUID or coordinates (`DatasetRef`) and confirm the exact
   record with the user before it goes into `mapping.json`.
-- **Exact filters beat free text.** `q` is OR-tokenized, so multi-word terms over-match; use the
-  exact filters here. Browsing and "what exists?" questions belong to `catalog-find`.
+- **Exact filters beat free text.** `q` can match words across unrelated fields. Use exact filters
+  here. Browsing and "what exists?" questions belong to `catalog-find`.
 - **Pagination:** `datasets/search/` and `resolve` are cursor-only (pass `next_cursor` back as
   `cursor`; `null` = done); the list route takes a cursor or `offset` up to 10000; collections,
   lineage and history use `offset` + `limit`. Keep filters and sort identical across a walk. The SDK's
