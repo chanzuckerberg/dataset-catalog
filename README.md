@@ -32,7 +32,7 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 | --- | --- | --- |
 | `catalog-docs` | MCP server | The [catalog docs](https://docs.biohub.ai) (Mintlify), installed with the plugin: concepts, field meanings, troubleshooting, auth how-to. Claude looks facts up here. |
 | `catalog-guide` | skill | First-run guide (asks what you want to do, checks your setup, explains the catalog in your terms, gets you to one success in a dev or staging catalog; offered automatically on your first session), the rules that apply to every catalog task, and how to use the docs. |
-| `catalog-find` | skill | Finding and understanding data: maps a question onto the catalog's filter fields, confirms values with a facets pass, answers with a landscape of what exists and a diverse shortlist, shows one record led by what you asked about, and ends every answer with the exact queries it ran and their hit counts. Uses the `catalog` CLI; reads the live API spec so filters the CLI lacks still work over HTTP. `--report` walks a whole filtered slice into files. |
+| `catalog-find` | skill | Finding and understanding data: maps a question onto the catalog's filter fields, confirms values with a facets pass, shows a linked shortlist or a focused record view, and retains queries and hit counts for replay on request. Uses the `catalog` CLI; reads the live API spec so filters the CLI lacks still work over HTTP. `--report` walks a whole filtered slice into files. |
 | `registration-script` | skill | How to produce correct records from code: order of operations, search patterns for duplicates and lineage parents, checksums, governance decisions, the pipeline-safety rules, the script template, and how to read field types and allowed values from the installed client's models. |
 | `dataset-explorer` | agent | Read-only; runs the bounded query loop (or one paced report walk) for `catalog-find` and returns a structured result. |
 | `script-writer` | agent | Writes or changes a registration script from the template and dry-runs it against a dev or staging catalog. |
@@ -58,6 +58,36 @@ This repo ships a Claude Code plugin, `catalog`, distributed through the `datase
 - `CATALOG_API_URL` and `CATALOG_API_TOKEN` exported from your shell init file (never typed into chat, never in Claude Code `settings.json`); see the [catalog docs](https://docs.biohub.ai) auth pages for how to store the token. It is the same pair the `catalog` CLI and SDK read, and whatever catalog it names is the one used: there is no default. The environment (`dev`, `staging`, or `prod`) is read from the URL's host; a host naming none is treated as production. Start with a dev or staging URL. Variable names are in [`.env.example`](.env.example).
 
 Issue tokens at `<catalog URL>/tokens` in a logged-in browser.
+
+### Structured discovery
+
+Try `/catalog:find Find processed human datasets about aging, preferably H5AD`. The existing
+Sonnet explorer checks catalog vocabulary with facets and translates the question into
+required metadata (`filters`), keywords (`q`) and optional metadata (`prefer`). The v2 index
+requires all query terms. Optional metadata stays out of the search filters and keywords.
+
+Preview the same plan offline from the repository root with Python 3.11 or newer.
+
+```bash
+python3 plugins/catalog/scripts/find_catalog.py discover --dry-run --query-json '{"filters":{"organism":"Homo sapiens","dataset_type":"processed"},"q":"aging","prefer":{"file_format":"h5ad"}}'
+```
+
+Remove `--dry-run` to make one authenticated GET to the existing dataset search endpoint.
+Supply a filter or keyword. Searches default to latest versions. Add `--all-versions` to include
+older versions. JSON output includes the applied query, preferences and search page. Within
+the first 100 hits, more preference matches rank first and ties retain API order. The total
+counts all matches to the required query.
+
+Add `-o table` for the same shortlist used by `/catalog:find`. Five rows are shown by default.
+Use `--max-rows 10` for a longer shortlist (up to 25 with at most three per project and
+modality pair). Click a dataset name to open the record in the current catalog. Each row
+compares sample metadata, assay, cell count and file formats when available. The optional
+**Preferences met** column shows matching values. A dash means the returned metadata did
+not establish a match. Ask “Which queries did you run?” for the exact commands and counts.
+
+See the [discovery rules](plugins/catalog/skills/catalog-find/SKILL.md#5-structured-discovery)
+for the accepted plan and limits. Run the offline suite with
+`python3 -m unittest discover -s plugins/catalog/tests`.
 
 ### Reports and read limits
 

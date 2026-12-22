@@ -286,6 +286,140 @@ def hit(n, project, modality, canonical=None, sub=None):
     }
 
 
+class DiscoveryTest(Base):
+    def test_dry_run_needs_no_credentials_or_network(self):
+        plan = {"filters": {"cohort": "HCA"}, "prefer": {"dataset_type": "processed"}}
+        fetch = mock.Mock(side_effect=AssertionError("no network"))
+        with mock.patch.dict(os.environ, clean_env(), clear=True):
+            code, out, err = self.run_main(
+                "discover", "--query-json", json.dumps(plan), "--dry-run", fetch=fetch
+            )
+        self.assertEqual(code, 0, err)
+        preview = json.loads(out)
+        self.assertEqual(preview["query"], {"cohort": "HCA", "is_latest": True})
+        self.assertEqual(preview["prefer"], plan["prefer"])
+
+    def test_preferences_reorder_one_page_without_filtering_or_breaking_ties(self):
+        plan = {
+            "q": "aging",
+            "filters": {"organism": "Homo sapiens", "is_combined": False},
+            "prefer": {"file_format": "h5ad"},
+        }
+        hits = [
+            {"id": "a", "file_format": ["csv"]},
+            {"id": "b", "file_format": ["csv", "h5ad"]},
+            {"id": "c"},
+            {"id": "d", "file_format": ["h5ad"]},
+        ]
+        fetch = mock.Mock(return_value=page(hits, total=200, next_cursor="more"))
+        code, out, err = self.run_main(
+            "discover", "--query-json", json.dumps(plan), fetch=fetch
+        )
+        self.assertEqual(code, 0, err)
+        fetch.assert_called_once()
+        path, params = fetch.call_args.args
+        self.assertEqual(path, "datasets/search/")
+        self.assertIn("file_format", params["fields"])
+        self.assertNotIn("file_format", params)
+        self.assertIs(params["is_combined"], False)
+        result = json.loads(out)
+        self.assertEqual(
+            result["query"], {"q": "aging", **plan["filters"], "is_latest": True}
+        )
+        self.assertEqual(result["prefer"], plan["prefer"])
+        self.assertEqual([r["id"] for r in result["results"]], ["b", "d", "a", "c"])
+
+    def test_table_uses_preference_before_collapsing_versions(self):
+        hits = [hit(1, "P", "imaging"), hit(2, "P", "imaging", canonical="c-1")]
+        hits[1]["dataset_type"] = "processed"
+        fetch = mock.Mock(return_value=page(hits))
+        code, out, err = self.run_main(
+            "discover",
+            "--query-json",
+            '{"q":"liver","prefer":{"dataset_type":"processed"}}',
+            "--all-versions",
+            "-o",
+            "table",
+            fetch=fetch,
+        )
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("is_latest", fetch.call_args.args[1])
+        self.assertIn("Preferences met", out)
+        row = next(line for line in out.splitlines() if "dataset=id-2" in line)
+        self.assertIn(f"[name 2]({URL}/search?dataset=id-2)", row)
+        self.assertIn("processed", row.lower())
+        self.assertNotIn("id-1", out)
+
+    def test_discovery_table_limits_links_and_separates_total_from_shown(self):
+        hits = [hit(i, f"P{i}", "imaging") for i in range(7)]
+        for args, shown in [((), 5), (("--max-rows", "6"), 6)]:
+            with self.subTest(args=args):
+                code, out, err = self.run_main(
+                    "discover",
+                    "--query-json",
+                    '{"q":"liver"}',
+                    "-o",
+                    "table",
+                    *args,
+                    fetch=mock.Mock(return_value=page(hits, total=1234)),
+                )
+                self.assertEqual(code, 0, err)
+                self.assertIn("1,234 matches", out)
+                self.assertIn(f"{shown} shown", out)
+                self.assertEqual(out.count(f"]({URL}/search?dataset="), shown)
+                self.assertNotIn("Preferences met", out)
+                self.assertNotIn("{", out)
+
+    def test_discovery_table_keeps_untrusted_metadata_in_one_cell(self):
+        record = hit(1, "P", "sequencing")
+        record.update(id="a&x=1", name="A|B\n[C]", cell_count=12345)
+        fetch = mock.Mock(return_value=page([record]))
+        code, out, err = self.run_main(
+            "discover", "--query-json", '{"q":"atlas"}', "-o", "table", fetch=fetch
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("cell_count", fetch.call_args.args[1]["fields"])
+        self.assertIn(r"[A\|B \[C\]]" + f"({URL}/search?dataset=a%26x%3D1)", out)
+        self.assertIn("12,345 cells", out)
+
+    def test_empty_discovery_table(self):
+        code, out, err = self.run_main(
+            "discover",
+            "--query-json",
+            '{"q":"absent"}',
+            "-o",
+            "table",
+            fetch=mock.Mock(return_value=page([])),
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("No matches", out)
+        self.assertNotIn("|", out)
+
+    def test_invalid_plans_never_reach_the_api(self):
+        for raw in (
+            "{",
+            "[]",
+            "{}",
+            '{"q":"   "}',
+            '{"q":"a","q":"b"}',
+            '{"q":"a","limit":100}',
+            '{"prefer":{"file_format":"csv"}}',
+            '{"filters":{"tissue":"lung","tissue":"brain"}}',
+            '{"filters":{"unknown":"x"}}',
+            '{"filters":{"cursor":"x"}}',
+            '{"filters":{"is_latest":false}}',
+            '{"filters":{"is_combined":"false"}}',
+            '{"filters":{"tissue":["lung"]}}',
+            '{"filters":{"tissue":" "}}',
+            '{"filters":{"dataset_type":"invalid"}}',
+            '{"filters":{"observation_unit":"invalid"}}',
+            '{"filters":{"tissue":"lung"},"prefer":{"tissue":"brain"}}',
+            '{"q":"lung","prefer":{"uri_prefix":"s3://bucket"}}',
+        ):
+            with self.subTest(raw=raw):
+                self.usage_error("discover", "--query-json", raw)
+
+
 class OutputAndTableTest(Base):
     def test_output_flag_before_or_after_subcommand(self):
         fetch = mock.Mock(return_value={"id": "u"})
