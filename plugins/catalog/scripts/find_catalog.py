@@ -348,8 +348,8 @@ def render_table(page: dict, params: dict, per_group: int, max_rows: int) -> str
         f"over the {per_group}-per-(project, modality) cap: {capped}",
         f"query: {json.dumps(applied(params), sort_keys=True)}",
         "",
-        "| # | name | project | modality/sub | organism | tissue | assay "
-        "| version (latest?) | id |",
+        ("| # | name | project | modality/sub | organism | tissue | assay "
+         + "| version (latest?) | id |"),
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for n, hit in enumerate(rows, 1):
