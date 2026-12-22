@@ -8,12 +8,44 @@ env_from_url() (it must run without the plugin); tests keep the two identical.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import urllib.error
 import urllib.parse
+import urllib.request
+from email.message import Message
 
 URL_VAR = "CATALOG_API_URL"
 TOKEN_VAR = "CATALOG_API_TOKEN"
+
+
+class Unreachable(Exception):
+    """The catalog host could not be reached (network, VPN, DNS, timeout)."""
+
+
+def fetch(url: str, token: str, timeout: float = 15.0) -> tuple[int, bytes, Message]:
+    """GET with the token sent only as the X-catalog-api-token header; (status, body, headers)."""
+    request = urllib.request.Request(
+        url, headers={"X-catalog-api-token": token, "Accept": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read(), response.headers
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.read(), exc.headers
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise Unreachable(str(getattr(exc, "reason", exc))) from exc
+
+
+def get(url: str, token: str, timeout: float = 15.0) -> tuple[int, object]:
+    """GET with the token header; return (status, parsed JSON or None)."""
+    status, body, _ = fetch(url, token, timeout)
+    try:
+        return status, json.loads(body.decode("utf-8"))
+    except ValueError:
+        return status, None  # an SSO login page is HTML
 
 
 def env_from_url(url: str) -> str:

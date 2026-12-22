@@ -87,13 +87,14 @@ would be a collection." Use their data type and paths.
 
 | Goal | Next |
 |---|---|
-| Find | Search patterns in `registration-script`: run one search for something they care about and show the result |
+| Find | `/catalog:find` (the `catalog-find` skill): one question about data they care about, answered with what exists |
 | Register once | `/catalog:register` |
 | Automate | As register once, then the pipeline-safety rules (`registration-script`) and a pipeline credential (docs auth pages) |
 
 ### 5. First win, in dev or staging
 
-- **Find**: a search that returns a record they recognize, or a confirmed "not registered yet".
+- **Find**: a `/catalog:find` answer naming a record they recognize, or a confirmed zero-hit that
+  shows the broader queries it tried.
 - **Register/automate**: `/catalog:register` for one small, real dataset that already lives on
   shared storage (`--limit 1`); dry run; review with `metadata-reviewer`; register to that dev or
   staging catalog; then open the search-page link the run prints and find it there. Never use local
@@ -101,9 +102,9 @@ would be a collection." Use their data type and paths.
 
 ### 6. Finish
 
-Summarize what they did, the one next step for their goal, and where help lives: `/catalog:debug`
-for failures, `/catalog:whoami` for access, the `metadata-reviewer` agent for a draft record, the docs for
-everything else. Then write the marker so the onboarding offer stops:
+Summarize what they did, the one next step for their goal, and where help lives: `/catalog:find`
+for data, `/catalog:debug` for failures, `/catalog:whoami` for access, the `metadata-reviewer` agent for a
+draft record, the docs for everything else. Then write the marker so the onboarding offer stops:
 
 ```bash
 mkdir -p "${CLAUDE_PLUGIN_DATA}" && printf '{"status":"completed","onboarding_version":1,"date":"%s"}\n' "$(date +%F)" > "${CLAUDE_PLUGIN_DATA}/onboarding.json"

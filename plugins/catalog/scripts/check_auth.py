@@ -15,10 +15,7 @@ response; 2 = URL or token not set, or token rejected.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,39 +23,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _env import (  # noqa: E402
     TOKEN_VAR,
     URL_VAR,
+    Unreachable,
     catalog_settings,
     client_version,
     env_from_url,
+    get,
 )
 
-TIMEOUT = 15.0
 VALIDATE_PATH = "/api/v1/token/validate"
 LEGACY_VALIDATE_PATH = "/token/validate"
 READ_PROBE_PATH = "/api/v1/datasets/?limit=1"
 EXIT_UNREACHABLE = 1
 EXIT_AUTH = 2
-
-
-class Unreachable(Exception):
-    pass
-
-
-def get(url: str, token: str) -> tuple[int, object]:
-    """GET with the token header; return (status, parsed JSON or None)."""
-    request = urllib.request.Request(
-        url, headers={"X-catalog-api-token": token, "Accept": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            status, body = response.status, response.read()
-    except urllib.error.HTTPError as exc:
-        status, body = exc.code, exc.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise Unreachable(str(getattr(exc, "reason", exc))) from exc
-    try:
-        return status, json.loads(body.decode("utf-8"))
-    except ValueError:
-        return status, None  # an SSO login page is HTML
 
 
 def permissions(value: object) -> tuple[str, str]:
